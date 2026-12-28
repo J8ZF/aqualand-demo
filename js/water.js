@@ -20,7 +20,7 @@ export class Water {
     this.view = new THREE.WebGLRenderTarget(4, 4, { type: HALF, depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
     this.u = { uSun: { value: SUN }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTile: { value: TILE }, tWave: { value: this.wave.texture }, tCaustic: { value: this.caustic.texture }, tLight: { value: this.light.texture },
       tColor: { value: this.frame.texture }, tDepth: { value: this.frame.depthTexture }, tBeam: { value: this.beam.texture }, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() },
-      uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uClear: { value: 0 }, uSoft: { value: 1 } };
+      uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uSoft: { value: 1 } };
 
     // 물결: 파장마다 실제 속도(깊은 물 분산식)로 움직이는 사인파의 합
     let seed = 11;
@@ -212,11 +212,10 @@ export class Water {
     this.beam.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
     this.u.uPx.value.set(1 / w, 1 / h);
   }
-  render(scene, camera, time, { focus, clear, mode }) {
+  render(scene, camera, time, { focus, mode }) {
     const r = this.renderer, u = this.u;
     u.uTime.value = time;
     u.uFocus.value = focus;
-    u.uClear.value = clear;
     u.uSoft.value = mode === 'follow' ? 1 : mode === 'free' ? 0.6 : 0.2; // 전체를 볼 때는 거의 다 또렷하게
     camera.getWorldPosition(u.uEye.value);
     u.uInv.value.copy(camera.projectionMatrixInverse);

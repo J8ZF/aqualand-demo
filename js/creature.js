@@ -40,7 +40,7 @@ void main(){
 }`;
 
 const FRAG = OCEAN + `
-varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform sampler2D tLight; uniform float uSilver, uClear;
+varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform sampler2D tLight; uniform float uSilver;
 // 색은 하나, 빛의 밝기에 따라 보라 -> 파랑 -> 청록이 얹힌다
 vec3 wheel(float l){
   vec3 c = mix(vec3(0.075, 0.066, 0.165), vec3(0.090, 0.190, 0.340), smoothstep(0.02, 0.34, l));
@@ -54,8 +54,6 @@ vec3 around(vec3 d, float depth){
 }
 void main(){
   vec3 V = unit(uEye - vW, vec3(0.0, 1.0, 0.0)), N = unit(vN, V); if (!gl_FrontFacing) N = -N;
-  float near = distance(uEye, vW) / max(uClear, 1e-3);                     // 따라가는 대상 앞을 가리는 것은 비켜 준다
-  if (near < 1.0) { vec2 g = mod(floor(gl_FragCoord.xy), 4.0); if ((near - 0.55) / 0.45 < (mod(g.x * 5.0 + g.y * 10.0 + floor(g.x * 0.5) * 3.0 + floor(g.y * 0.5) * 7.0, 16.0) + 0.5) / 16.0) discard; }
   float depth = max(-vW.y, 0.0), nv = clamp(dot(N, V), 0.0, 1.0), sun = smoothstep(-0.20, 0.95, dot(N, uSun));
   vec2 q = vW.xz - uSun.xz / uSun.y * vW.y, q0 = vBody.xz - uSun.xz / uSun.y * vBody.y;
   float far = smoothstep(14.0, 50.0, distance(uEye, vW) / vBody.w);        // 몸길이에 비해 아주 멀면 잔무늬를 지워 자글거리지 않게 한다

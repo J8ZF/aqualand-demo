@@ -1,5 +1,5 @@
 // Frontline의 카메라 3개(회전, 프리캠, 관전)와 조작을 그대로 옮긴 것. 상수와 감쇠, 입력 방식이 같다.
-// 다른 점: 유닛 대신 생물을 따라가고, 프리캠은 물 위로 날아오르지 않는다. 각도는 사용자가 돌릴 때만 바뀐다.
+// 다른 점: 유닛 대신 생물을 따라가고, 프리캠은 물 위로 날아오르지 않는다. 각도는 사용자가 돌릴 때만 바뀐다. 카메라가 생물을 뚫고 지나가도 그대로 둔다.
 import * as THREE from 'three';
 
 const clamp = (i, t, e) => (i < t ? t : i > e ? e : i), lerp = (i, t, e) => i + (t - i) * e, TAU = Math.PI * 2;
@@ -21,7 +21,7 @@ function fit(p, az, el, n, r) {
 
 export class View {
   constructor(camera, onchange) {
-    Object.assign(this, { camera, onchange, mode: 'orbit', target: V(), goal: V(), position: V(), keys: new Set(), stick: { x: 0, z: 0, y: 0 }, interest: null, distance: 30, freeSpeed: 3, focus: 12, nearest: 12, clear: 0 });
+    Object.assign(this, { camera, onchange, mode: 'orbit', target: V(), goal: V(), position: V(), keys: new Set(), stick: { x: 0, z: 0, y: 0 }, interest: null, distance: 30, freeSpeed: 3, focus: 12, nearest: 12 });
   }
   start(life) { this.life = life; this.frame(true); }
   resize(t, e) {
@@ -144,7 +144,6 @@ export class View {
     s.lookAt(this.target);
     if (this.mode === 'orbit') { let e = 1 / 0; for (const r of this.life.all) e = Math.min(e, r.at.distanceToSquared(s.position)); this.nearest = Math.sqrt(e); }
     const sharp = this.mode === 'follow' ? this.distance : clamp(this.nearest, this.mode === 'orbit' ? Math.min(this.distance, 14) : 0.15, 14); // 초점 거리
-    this.clear = this.mode === 'follow' ? Math.max(0, this.distance - this.interest.extent * 0.66) * 0.5 : 0;
     this.focus = lerp(this.focus, sharp, 1 - Math.exp(-t * 5));
     s.near = this.mode === 'free' ? 0.027 : Math.max(0.027, Math.min(1.91, this.distance * 0.00163));
     s.far = 300;
