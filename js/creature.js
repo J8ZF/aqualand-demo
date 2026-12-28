@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OCEAN } from './ocean.js';
 
 const VERT = `
-varying vec3 vCol, vN, vW; varying float vUp, vThin; uniform float uHalf;
+varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform float uHalf;
 #ifdef FISH
 attribute vec4 aFin; attribute vec4 iPos; attribute vec3 iRot; attribute vec4 iSwim; // 위치와 길이 / 좌우, 위아래, 기울기 / 박자, 꼬리 힘, 휘는 정도, 가슴지느러미
 uniform vec4 uGait; // 물결 수, 머리 흔들림, 꼬리 흔들림, 몸통이 휘는 정도
@@ -32,15 +32,15 @@ void main(){
     float s = transformed.x + 0.45, k = s * uGait.x, env = iSwim.y * (uGait.y + uGait.z * s * s), b = max(0.0, s - 0.28);
     transformed.z += sin(iSwim.x - k) * env + iSwim.z * b * b * uGait.w;
     n.x -= (-uGait.x * cos(iSwim.x - k) * env + iSwim.z * b * 2.0 * uGait.w) * n.z;
-    vW = turn(transformed) * iPos.w + iPos.xyz; vN = turn(n);
+    vW = turn(transformed) * iPos.w + iPos.xyz; vN = turn(n); vBody = iPos;
   #else
-    vW = (modelMatrix * vec4(transformed, 1.0)).xyz; vN = mat3(modelMatrix) * n;
+    vW = (modelMatrix * vec4(transformed, 1.0)).xyz; vN = mat3(modelMatrix) * n; vBody = vec4(modelMatrix[3].xyz, length(modelMatrix[0].xyz));
   #endif
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 
 const FRAG = OCEAN + `
-varying vec3 vCol, vN, vW; varying float vUp, vThin; uniform sampler2D tCaustic; uniform float uFine, uSilver, uClear;
+varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform sampler2D tLight; uniform float uSilver, uClear;
 // 색은 하나, 빛의 밝기에 따라 보라 -> 파랑 -> 청록이 얹힌다
 vec3 wheel(float l){
   vec3 c = mix(vec3(0.105, 0.075, 0.260), vec3(0.115, 0.205, 0.500), smoothstep(0.02, 0.34, l));
@@ -57,29 +57,32 @@ void main(){
   float near = distance(uEye, vW) / max(uClear, 1e-3);                     // 따라가는 대상 앞을 가리는 것은 비켜 준다
   if (near < 1.0) { vec2 g = mod(floor(gl_FragCoord.xy), 4.0); if ((near - 0.55) / 0.45 < (mod(g.x * 5.0 + g.y * 10.0 + floor(g.x * 0.5) * 3.0 + floor(g.y * 0.5) * 7.0, 16.0) + 0.5) / 16.0) discard; }
   float depth = max(-vW.y, 0.0), nv = max(dot(N, V), 0.0), sun = smoothstep(-0.20, 0.95, dot(N, uSun));
-  vec2 q = vW.xz - uSun.xz / uSun.y * vW.y;
-  float shaft = min(textureLod(tCaustic, q / uTile, 3.2).r, 2.2);          // 지금 빛줄기 안에 있는지
-  float net = texture2D(tCaustic, q / uTile * uFine).r * 0.7 + texture2D(tCaustic, q.yx / uTile * uFine * 0.43 + 0.2).r * 0.3; // 등에 어른거리는 무늬
+  vec2 q = vW.xz - uSun.xz / uSun.y * vW.y, q0 = vBody.xz - uSun.xz / uSun.y * vBody.y;
+  float far = smoothstep(14.0, 50.0, distance(uEye, vW) / vBody.w);        // 몸길이에 비해 아주 멀면 잔무늬를 지워 자글거리지 않게 한다
+  float shaft = min(textureLod(tLight, q0 / uTile, 1.0).r, 2.2);           // 지금 빛줄기 안에 있는지 (몸 전체가 함께 천천히 밝아진다)
+  // 어른거리는 빛은 몸을 따라다닌다. 바다에 고정하면 헤엄칠 때마다 몸 위를 빠르게 훑고 지나간다
+  float net = textureLod(tLight, (q - q0) / vBody.w * 0.30 + q0 / uTile * 0.05 + uTime * vec2(0.0022, 0.0015), 0.0).g;
   float l = (N.y * 0.5 + 0.5) * 0.60 + sun * 0.34 + 0.08;
-  l = l * mix(0.62, 1.0, smoothstep(0.0, 0.85, vUp)) * (0.80 + 0.24 * shaft);
+  l = l * mix(0.62, 1.0, smoothstep(0.0, 0.85, vUp)) * (0.90 + 0.11 * shaft);
   l = clamp(l * mix(1.12, 0.70, smoothstep(1.0, 18.0, depth)), 0.0, 1.0);  // 깊을수록 색이 보라 쪽으로 내려간다
   l = mix(l, min(1.0, l + 0.10 + 0.08 * shaft), vThin);                    // 얇은 지느러미는 끝으로 갈수록 빛이 비쳐 밝다
   vec3 w = wheel(l); float g = dot(w, vec3(0.25, 0.60, 0.15)), a = dot(vCol, vec3(0.30, 0.55, 0.15));
   float warm = smoothstep(0.05, 0.40, vCol.r - vCol.b);                    // 따뜻한 색은 물빛에 덜 먹혀야 탁해지지 않는다
-  vec3 c = vCol * mix(vec3(g), w, mix(0.76, 0.52, warm)) * (1.0 + 0.38 * warm) + w * (a * 0.20 + 0.050) * (1.0 - 0.6 * warm);          // 단색에 물빛을 곱하고 덧입힌다. 검정도 물빛에 뜬다
-  c = mix(c, w * (a * 1.05 + 0.06), 0.17);                                 // 물속에서는 어떤 색도 물빛 쪽으로 조금 가라앉는다
-  c += (vCol * 0.55 + 0.03) * vec3(0.62, 1.0, 0.96) * max(net - 0.75, -0.35) * sun * smoothstep(0.25, 0.75, vUp) * 1.8 * exp(-depth * 0.045);
+  vec3 ember = mix(vec3(0.34, 0.17, 0.30), vec3(0.88, 0.92, 0.76), smoothstep(0.10, 0.68, l));
+  vec3 c = vCol * mix(mix(vec3(g), w, 0.76), ember, warm * 0.88) + w * (a * 0.20 + 0.050) * (1.0 - 0.45 * warm);          // 단색에 물빛을 곱하고 덧입힌다. 검정도 물빛에 뜬다
+  c = mix(c, w * (a * 1.05 + 0.06), 0.17 - 0.03 * warm);                                 // 물속에서는 어떤 색도 물빛 쪽으로 조금 가라앉는다
+  c += (vCol * 0.55 + 0.03) * vec3(0.62, 1.0, 0.96) * clamp(net - 0.95, -0.30, 1.0) * sun * smoothstep(0.20, 0.85, vUp) * 0.75 * (1.0 - far) * exp(-depth * 0.030);
   vec3 R = reflect(-V, N), env = around(R, depth);
   c = mix(c, env * (0.55 + 0.9 * a), uSilver * smoothstep(0.10, 0.45, a) * (0.35 + 0.65 * smoothstep(0.75, 0.2, abs(N.y))));
-  c += uSilver * vec3(0.70, 1.0, 1.0) * pow(max(dot(R, uSun), 0.0), 5.0) * shaft * 0.85; // 은빛 몸이 해를 받아 번쩍인다
-  c += env * (0.025 + 0.34 * pow(1.0 - nv, 4.0));                          // 젖은 표면의 반사
-  c = mix(c, around(-V, depth) * 0.9, 0.62 * pow(1.0 - nv, 2.6));          // 가장자리는 뒤쪽 물에 녹아든다
+  c += uSilver * vec3(0.70, 1.0, 1.0) * pow(max(dot(R, uSun), 0.0), 5.0) * 0.45 * (1.0 - 0.75 * far); // 은빛 몸이 해를 받아 번쩍인다
+  c += env * (0.025 + 0.34 * pow(1.0 - nv, 4.0) * (1.0 - 0.8 * vThin));                          // 젖은 표면의 반사
+  c = mix(c, around(-V, depth) * 0.9, 0.55 * pow(1.0 - nv, 2.6) * (1.0 - 0.8 * vThin));          // 가장자리는 뒤쪽 물에 녹아든다
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-// shape: half(몸 높이의 절반), fine(어른거리는 무늬의 촘촘함), silver(은빛), gait(작은 물고기의 헤엄 모양)
-export function skinMaterial(uniforms, { half = 0.2, fine = 1, silver = 0, gait } = {}) {
-  const u = { ...uniforms, uHalf: { value: half }, uFine: { value: fine }, uSilver: { value: silver } };
+// shape: half(몸 높이의 절반), silver(은빛), gait(작은 물고기의 헤엄 모양)
+export function skinMaterial(uniforms, { half = 0.2, silver = 0, gait } = {}) {
+  const u = { ...uniforms, uHalf: { value: half }, uSilver: { value: silver } };
   if (gait) u.uGait = { value: new THREE.Vector4(...gait) };
   return new THREE.ShaderMaterial({ uniforms: u, defines: gait ? { FISH: 1 } : {}, vertexShader: VERT, fragmentShader: FRAG, vertexColors: true, side: THREE.DoubleSide });
 }

@@ -6,7 +6,7 @@ const LENS = [2.3, 2.15, 2.05, 1.8], FORM = [[0, 0, 0], [1.5, 0.35, 1.3], [1.9, 
 
 export class Pod {
   constructor(models, scene, uniforms) {
-    const skin = skinMaterial(uniforms, { half: 0.12, fine: 3.4 });
+    const skin = skinMaterial(uniforms, { half: 0.12 });
     this.list = LENS.map((len, i) => {
       const a = Object.assign(body(len, -7 + i * 1.6, -6.5, 5 - i, 0.4), { v: 2.2, spin: 0, spinLeft: 0, stroke: true, beat: rnd(1, 3), effort: 1, up: false });
       a.mesh = rigged(models.WhiteSidedDolphin, skin, len / 1.074);

@@ -9,7 +9,7 @@ export class Whale {
   constructor(models, scene, uniforms) {
     const a = body(LEN, 0, -11, 0);
     this.a = Object.assign(a, { v: SPEED });
-    this.mesh = rigged(models.Humpback, skinMaterial(uniforms, { half: 0.17, fine: 1.6 }), LEN / 1.105);
+    this.mesh = rigged(models.Humpback, skinMaterial(uniforms, { half: 0.17 }), LEN / 1.105);
     this.swimmer = new Swimmer(this.mesh, 'humpback');
     scene.add(this.mesh);
     this.balls = [-0.30, -0.08, 0.14, 0.36].map((k) => ({ k: k * LEN, r: abs(k) > 0.3 ? 0.9 : 1.5, x: 0, y: 0, z: 0 }));

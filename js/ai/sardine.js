@@ -10,7 +10,7 @@ export class Shoal {
   constructor(models, scene, uniforms, n) {
     this.n = n;
     this.home = V(0, -8.4, 0);
-    this.draw = flock(models.Sardine.geometry, skinMaterial(uniforms, { half: 0.11, fine: 9, silver: 0.72, gait: [5.6, 0.010, 0.115, 0.75] }), n, scene);
+    this.draw = flock(models.Sardine.geometry, skinMaterial(uniforms, { half: 0.11, silver: 0.72, gait: [5.6, 0.010, 0.115, 0.75] }), n, scene);
     const F = () => new Float32Array(n);
     Object.assign(this, { vx: F(), vy: F(), vz: F(), sx: F(), sy: F(), sz: F(), phase: F(), pace: F(), fear: F(), head: new Int32Array(SIZE), link: new Int32Array(n), tick: 0 });
     this.list = Array.from({ length: n }, (_, i) => {

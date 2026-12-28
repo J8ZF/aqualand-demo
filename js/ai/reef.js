@@ -31,7 +31,7 @@ class Group {
 }
 
 export class Clowns extends Group {
-  constructor(models, scene, uniforms) { super(models.Clownfish, { half: 0.2, fine: 22, gait: [3.4, 0.020, 0.120, 0.55] }, [0.09, 0.07, 0.055], scene, uniforms); }
+  constructor(models, scene, uniforms) { super(models.Clownfish, { half: 0.2, gait: [3.4, 0.020, 0.120, 0.55] }, [0.09, 0.07, 0.055], scene, uniforms); }
   step(dt, t, world) {
     this.list.forEach((a, i) => {
       this.scare(a, world, 2.4);
@@ -57,7 +57,7 @@ export class Clowns extends Group {
 }
 
 export class YellowTangs extends Group {
-  constructor(models, scene, uniforms) { super(models.YellowTang, { half: 0.3, fine: 12, gait: [2.6, 0.003, 0.075, 0.45] }, [0.18, 0.17, 0.165, 0.155, 0.15], scene, uniforms); this.turn = 0; this.chase = 9; this.pair = null; }
+  constructor(models, scene, uniforms) { super(models.YellowTang, { half: 0.3, gait: [2.6, 0.003, 0.075, 0.45] }, [0.18, 0.17, 0.165, 0.155, 0.15], scene, uniforms); this.turn = 0; this.chase = 9; this.pair = null; }
   step(dt, t, world) {
     this.turn += dt * 0.11;
     this.chase -= dt;
@@ -88,7 +88,7 @@ export class YellowTangs extends Group {
 }
 
 export class BlueTangs extends Group {
-  constructor(models, scene, uniforms) { super(models.BlueTang, { half: 0.22, fine: 9, gait: [3.0, 0.004, 0.095, 0.5] }, [0.26, 0.25, 0.23, 0.22, 0.20, 0.18], scene, uniforms); }
+  constructor(models, scene, uniforms) { super(models.BlueTang, { half: 0.22, gait: [3.0, 0.004, 0.095, 0.5] }, [0.26, 0.25, 0.23, 0.22, 0.20, 0.18], scene, uniforms); }
   step(dt, t, world) {
     const cx = this.home.x + 0.5 * sin(t * 0.071), cy = this.home.y + 0.35 * sin(t * 0.093 + 1), cz = this.home.z + 0.5 * cos(t * 0.059);
     this.list.forEach((a, i) => {

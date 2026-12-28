@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { OCEAN, SUN } from './ocean.js';
 
+const CALM = 0.28; // 물결이 흐르는 빠르기. 1이면 실제 바다와 같다
 const TILE = 14, WAVES = 30, HALF = THREE.HalfFloatType;
 const TRI = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
 const QUAD = 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -13,10 +14,11 @@ export class Water {
     const tex = { type: HALF, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, depthBuffer: false, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) };
     this.wave = new THREE.WebGLRenderTarget(256, 256, tex);
     this.caustic = new THREE.WebGLRenderTarget(512, 512, tex);
+    this.light = new THREE.WebGLRenderTarget(512, 512, tex);
     this.frame = new THREE.WebGLRenderTarget(4, 4, { type: HALF, samples: 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
     this.beam = new THREE.WebGLRenderTarget(4, 4, { type: HALF, depthBuffer: false });
     this.view = new THREE.WebGLRenderTarget(4, 4, { type: HALF, depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
-    this.u = { uSun: { value: SUN }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTile: { value: TILE }, tWave: { value: this.wave.texture }, tCaustic: { value: this.caustic.texture },
+    this.u = { uSun: { value: SUN }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTile: { value: TILE }, tWave: { value: this.wave.texture }, tCaustic: { value: this.caustic.texture }, tLight: { value: this.light.texture },
       tColor: { value: this.frame.texture }, tDepth: { value: this.frame.depthTexture }, tBeam: { value: this.beam.texture }, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() },
       uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uClear: { value: 0 }, uSoft: { value: 1 } };
 
@@ -35,7 +37,7 @@ export class Water {
         vec2 g = vec2(0.0); float h = 0.0;
         for (int i = 0; i < ${WAVES}; i++) {
           vec4 w = uWave[i]; float m = length(w.xy), k = 6.2831853 * m / ${TILE.toFixed(1)};
-          float a = dot(vUv, w.xy) * 6.2831853 - sqrt(9.81 * k) * uTime + w.w;
+          float a = dot(vUv, w.xy) * 6.2831853 - sqrt(9.81 * k) * uTime * ${CALM} + w.w;
           g += w.xy / m * w.z * cos(a); h += w.z / k * sin(a);
         }
         gl_FragColor = vec4(g, h, 1.0);
@@ -53,15 +55,25 @@ export class Water {
       fragmentShader: 'varying vec2 vOld; void main(){ vec2 a = dFdx(vOld), b = dFdy(vOld); gl_FragColor = vec4(vec3(min(abs(a.x * b.y - a.y * b.x) * 262144.0, 14.0)), 1.0); }' }));
     this.causticPass.frustumCulled = false;
 
+    // 물속 빛의 무늬. r: 빛줄기(넓고 아주 천천히 바뀐다), g: 몸에 어른거리는 무늬(코스틱을 부드럽게 뭉갠 것)
+    const slow = [];
+    while (slow.length < 18) { const x = Math.round((rnd() - 0.5) * 15), y = Math.round((rnd() - 0.5) * 15), m = Math.hypot(x, y); if (m > 1.5 && m < 7.6) slow.push(new THREE.Vector4(x, y, (0.05 + 0.10 * rnd()) * (rnd() < 0.5 ? -1 : 1), rnd() * 6.283)); }
+    this.lightPass = this.pass({ uWave: { value: slow }, uTime: this.u.uTime, tCaustic: this.u.tCaustic }, `
+      varying vec2 vUv; uniform float uTime; uniform vec4 uWave[18]; uniform sampler2D tCaustic;
+      void main(){
+        float s = 0.0, w = 0.0, g = 0.0, n = 0.0;
+        for (int i = 0; i < 18; i++) { float a = 1.0 / sqrt(length(uWave[i].xy)); s += a * cos(dot(vUv, uWave[i].xy) * 6.2831853 + uWave[i].z * uTime + uWave[i].w); w += a * a * 0.5; }
+        for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) { float k = exp(-float(i * i + j * j) * 0.16); g += k * min(textureLod(tCaustic, vUv + vec2(i, j) * 0.0042, 1.0).r, 4.0); n += k; }
+        gl_FragColor = vec4(exp(s / sqrt(w) * 0.85 - 0.36), g / n, 0.0, 1.0);
+      }`);
+
     // 빛줄기: 시선을 따라가며 그 자리에 닿는 햇빛을 더한다 (절반 해상도)
     this.beamPass = this.pass(this.u, OCEAN + `
-      varying vec2 vUv; uniform sampler2D tDepth, tCaustic, tWave; uniform mat4 uInv, uWorld; uniform vec2 uClip;
+      varying vec2 vUv; uniform sampler2D tDepth, tLight; uniform mat4 uInv, uWorld; uniform vec2 uClip;
       float lit(vec3 p){
-        vec2 q = p.xz - uSun.xz / uSun.y * p.y; float d = -p.y, lod = 1.6 + d * 0.05;
-        float a = textureLod(tCaustic, q / uTile, lod).r, b = textureLod(tCaustic, mat2(0.80, 0.60, -0.60, 0.80) * q / (uTile * 2.3) + 0.3, lod).r;
-        float big = textureLod(tWave, q / 61.0, 3.0).b * 1.4;
-        float c = a * 0.55 + b * 0.45;
-        return mix(1.0, c * c * (1.0 + clamp(big, -0.6, 0.6)), exp(-d * 0.018));
+        vec2 q = p.xz - uSun.xz / uSun.y * p.y; float d = -p.y, lod = d * 0.08;
+        float a = textureLod(tLight, q / uTile, lod).r, b = textureLod(tLight, mat2(0.80, 0.60, -0.60, 0.80) * q / (uTile * 2.7) + 0.3, lod).r;
+        return mix(1.0, a * b, 0.85 * exp(-d * 0.016));
       }
       void main(){
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
@@ -89,37 +101,42 @@ export class Water {
       }
       // 아래에서 본 수면. 물결마다 하늘이 보이는 곳과 물속이 비치는 곳이 갈린다 (전반사)
       vec3 surface(vec3 dir, float t){
-        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.022);
+        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.045);
         vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
         vec2 g = (w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far;
-        vec3 sum = vec3(0.0);
-        for (int i = 0; i < 4; i++) { // 잔물결만큼 조금씩 다른 면을 섞어 경계를 부드럽게 한다
-          vec2 q = g + vec2(i == 0 ? 0.05 : i == 1 ? -0.05 : 0.0, i == 2 ? 0.05 : i == 3 ? -0.05 : 0.0) * (0.5 + t * 0.03);
-          vec3 N = normalize(vec3(q.x, 1.0, q.y)), T = refract(dir, -N, 1.333), R = reflect(dir, -N);
-          R.y = -abs(R.y) - 0.02;
-          vec3 under = glow(SKYLIGHT + SUNLIGHT * phase(dot(R, uSun)), 0.0, R.y, 90.0);
-          float ci = max(dot(dir, N), 0.001), ct = max(dot(T, N), 0.0), a = (1.333 * ci - ct) / (1.333 * ci + ct), b = (ci - 1.333 * ct) / (ci + 1.333 * ct);
-          float f = dot(T, T) < 0.5 ? 1.0 : clamp((a * a + b * b) * 0.5, 0.0, 1.0);
-          sum += f > 0.999 ? under : mix(sky(T), under, f);
-        }
-        return sum * 0.25;
+        vec3 N = normalize(vec3(g.x, 1.0, g.y)), R = reflect(dir, -N); R.y = -abs(R.y) - 0.02;
+        float ci = max(dot(dir, N), 0.0), k = 1.0 - 1.777 * (1.0 - ci * ci);            // k가 0보다 크면 하늘이 보인다
+        vec3 T = normalize(dir * 1.333 + N * (sqrt(max(k, 0.0004)) - 1.333 * ci)); T.y = abs(T.y);
+        float open = smoothstep(-0.16 - t * 0.004, 0.42, k);                            // 눈에 안 보이는 잔물결 때문에 경계는 넓게 번진다
+        float crest = clamp(w1.b * 1.6 + w2.b * 0.5, -1.0, 1.0) * far;                  // 물마루가 빛을 모아 조금 밝다
+        vec3 under = glow(SKYLIGHT + SUNLIGHT * phase(dot(R, uSun)), 0.0, R.y, 90.0);
+        return mix(under * (1.0 + 0.22 * crest), sky(T) * (1.0 + 0.30 * crest), open * 0.96);
+      }
+      vec3 beamAt(float near){ // 거리가 비슷한 칸끼리만 섞어 윤곽이 번지지 않게 한다
+        vec4 sum = vec4(0.0);
+        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { vec4 b = texture2D(tBeam, vUv + uPx * 2.0 * (vec2(i, j) - 1.5)); sum += vec4(b.rgb, 1.0) / (0.03 + abs(b.a - near) / near); }
+        return sum.rgb / sum.a;
       }
       void main(){
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
         vec3 dir = normalize((uWorld * vec4(r, 0.0)).xyz);
-        float z = texture2D(tDepth, vUv).r, len = 400.0, up = dir.y > 0.0004 ? -uEye.y / dir.y : 1e5; vec4 px = texture2D(tColor, vUv); vec3 c = px.rgb;
-        if (z < 1.0) len = min(uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s, 400.0);
-        vec3 back = vec3(0.0);
-        if (up < 160.0 && (z >= 1.0 || px.a < 0.999)) back = surface(dir, up);
-        if (z >= 1.0) { len = min(up, 400.0); c = back; }
-        vec4 beam = vec4(0.0); float near = min(len, 70.0); // 거리가 비슷한 칸끼리만 섞어 윤곽이 번지지 않게 한다
-        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { vec4 b = texture2D(tBeam, vUv + uPx * 2.0 * (vec2(i, j) - 1.5)); beam += vec4(b.rgb, 1.0) / (0.03 + abs(b.a - near) / near); }
-        vec3 rays = beam.rgb / beam.a;
-        c = c * exp(-EXT * len) + glow(SKYLIGHT, -uEye.y, dir.y, len) + rays;
-        // 가까이서 볼 때도 깊이가 느껴지게, 초점보다 뒤에 있는 것은 물색으로 물러난다
-        if (z < 1.0) c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), -uEye.y, dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
-        float coc = min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, z < 1.0 ? 0.010 : 0.006) * uSoft / uPx.y;
-        gl_FragColor = vec4(c, coc);
+        vec4 px = texture2D(tColor, vUv); float up = dir.y > 0.0004 ? -uEye.y / dir.y : 1e5, z = texture2D(tDepth, vUv).r;
+        vec4 res = vec4(0.0);
+        if (px.a < 0.996) { // 물 또는 수면
+          float len = min(up, 400.0); vec3 c = up < 160.0 ? surface(dir, up) : vec3(0.0);
+          c = c * exp(-EXT * len) + glow(SKYLIGHT, -uEye.y, dir.y, len) + beamAt(min(len, 70.0));
+          res = vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.006));
+        }
+        if (px.a > 0.004) { // 생물. 윤곽에서는 뒤의 물과 덮인 만큼만 섞어 계단이 지지 않게 한다
+          if (px.a < 0.996) z = min(z, min(min(texture2D(tDepth, vUv + vec2(uPx.x, 0.0)).r, texture2D(tDepth, vUv - vec2(uPx.x, 0.0)).r), min(texture2D(tDepth, vUv + vec2(0.0, uPx.y)).r, texture2D(tDepth, vUv - vec2(0.0, uPx.y)).r)));
+          float len = min(uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s, 400.0);
+          vec3 c = px.rgb / px.a * exp(-EXT * len) + glow(SKYLIGHT, -uEye.y, dir.y, len) + beamAt(min(len, 70.0));
+          // 가까이서 볼 때도 깊이가 느껴지게, 초점보다 뒤에 있는 것은 물색으로 물러난다
+          c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), -uEye.y, dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
+          res = mix(res, vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.010)), px.a);
+        }
+        res.a *= uSoft / uPx.y;
+        gl_FragColor = res;
       }`);
 
     // 화면에 내보내기: 초점 밖은 흐리게, 밝은 곳은 번지게, 색 정리
@@ -135,9 +152,9 @@ export class Water {
       void main(){
         vec4 m = textureLod(tView, vUv, 0.0); vec3 c = m.rgb; float R = m.a;
         if (R > 0.6) {
-          vec4 sum = vec4(c, 1.0) * 0.6; float l = max(0.0, log2(R * 0.55));
-          for (int i = 0; i < 12; i++) {
-            float a = float(i) * 2.39996, d = sqrt((float(i) + 0.5) / 12.0) * R; vec4 b = textureLod(tView, vUv + vec2(cos(a), sin(a)) * d * uPx, l);
+          vec4 sum = vec4(c, 1.0) * 0.6; float l = max(0.0, log2(R * 0.45));
+          for (int i = 0; i < 22; i++) {
+            float a = float(i) * 2.39996, d = sqrt((float(i) + 0.5) / 22.0) * R; vec4 b = textureLod(tView, vUv + vec2(cos(a), sin(a)) * d * uPx, l);
             sum += vec4(b.rgb, 1.0) * clamp(b.a / R, 0.02, 1.0);
           }
           c = sum.rgb / sum.a;
@@ -149,33 +166,33 @@ export class Water {
         c = tone(c * 1.10);
         vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.34;
         c = mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(0.41666)) - 0.055, step(0.0031308, c));
-        c += (fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 150.0;
+        c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; // 띠가 지지 않을 만큼만
         gl_FragColor = vec4(c, 1.0);
       }`);
 
     // 떠다니는 부유물. 카메라 둘레 상자 안에서 돌려 쓴다
     this.uScale = { value: 1 };
-    this.snowScene = new THREE.Scene().add(this.snow(1500, 11, 1, rnd), this.snow(900, 2.4, 0.24, rnd)); // 멀리 보이는 것, 가까이서 보이는 잔것
+    this.snowScene = new THREE.Scene().add(this.snow(700, 11, 1.25, rnd), this.snow(260, 2.4, 0.24, rnd)); // 멀리 보이는 것, 가까이서 보이는 잔것
   }
 
   snow(count, box, size, rnd) {
     const P = new Float32Array(count * 3).map(() => rnd()), A = new Float32Array(count).map(() => rnd());
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(P, 3)).setAttribute('aSize', new THREE.BufferAttribute(A, 1));
     const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { ...this.u, uScale: this.uScale, uBox: { value: box }, uSize: { value: size } }, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-      vertexShader: `attribute float aSize; uniform vec3 uEye, uSun; uniform float uTime, uScale, uTile, uBox, uSize; uniform sampler2D tCaustic; varying float vA, vZ;
+      vertexShader: `attribute float aSize; uniform vec3 uEye, uSun; uniform float uTime, uScale, uTile, uBox, uSize; uniform sampler2D tLight; varying float vA, vZ;
         void main(){
           vec3 b = vec3(uBox), p = position * b + vec3(sin(uTime * 0.11 + aSize * 40.0) * 0.5, -uTime * (0.015 + 0.03 * aSize), cos(uTime * 0.09 + aSize * 70.0) * 0.5) * sqrt(uSize);
           p = mod(p - uEye + b * 0.5, b) - b * 0.5; float d = length(p) / uBox; p += uEye;
           vec4 v = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * v; vZ = -v.z;
           float r = (0.0016 + 0.0042 * pow(aSize, 6.0)) * uSize * uScale / max(vZ, 0.02), k = max(r, 1.0);
-          float c = textureLod(tCaustic, (p.xz - uSun.xz / uSun.y * p.y) / uTile, 2.0).r;
+          float c = min(textureLod(tLight, (p.xz - uSun.xz / uSun.y * p.y) / uTile, 1.0).r, 2.5);
           vA = min(r * r, 1.0) * smoothstep(0.5, 0.27, d) * smoothstep(0.011, 0.055, d) * (0.10 + 0.18 * c) * step(p.y, -0.02) * exp(p.y * 0.03) / (1.0 + max(0.0, r - 6.0) * 0.2);
           gl_PointSize = min(k * 2.0 + 1.0, 60.0);
         }`,
       fragmentShader: `varying float vA, vZ; uniform sampler2D tDepth; uniform vec2 uClip, uPx;
         void main(){
           float z = texture2D(tDepth, gl_FragCoord.xy * uPx).r; if (uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) < vZ) discard;
-          float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.60, 0.92, 1.0) * vA * smoothstep(1.0, 0.25, d), 0.0);
+          float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.60, 0.92, 1.0) * vA * pow(max(0.0, 1.0 - d), 1.6) * 1.7, 0.0);
         }` }));
     m.frustumCulled = false;
     return m;
@@ -208,6 +225,7 @@ export class Water {
     r.autoClear = true;
     draw(this.wavePass, this.wave);
     draw(this.causticPass, this.caustic);
+    draw(this.lightPass, this.light);
     draw(scene, this.frame, camera);
     draw(this.beamPass, this.beam);
     r.setRenderTarget(this.view);
