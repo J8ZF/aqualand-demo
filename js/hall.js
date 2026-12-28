@@ -5,9 +5,9 @@ import * as THREE from 'three';
 const TRI = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
 const { sin, cos, tan, min, max, abs, exp, hypot, PI } = Math, clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-// 전시물. at: 보는 곳, w h: 화면에 담을 크기의 절반, foot: 받침이 바닥에 닿은 자리(가로 절반, 세로 절반, 반지름, 돌린 각), az el turn: 처음 보는 방향과 돌려 볼 수 있는 범위
+// 전시물. at: 가운데, pan: 보는 곳을 옆으로 옮긴 만큼, w h: 화면에 담을 크기의 절반, foot: 받침이 바닥에 닿은 자리(가로 절반, 세로 절반, 반지름, 돌린 각), az el turn: 처음 보는 방향과 돌려 볼 수 있는 범위
 const SPOT = {
-  whale: { at: [0.78, 1.75, -6.60], w: 3.35, h: 1.75, foot: [3.45, 1.08, 0, -0.419], az: -0.12, el: 0.16, turn: [-PI, PI], near: 3.2 },
+  whale: { at: [0.75, 1.75, -6.60], pan: 0.50, w: 3.40, h: 1.75, foot: [3.45, 1.08, 0, -0.419], az: -0.12, el: 0.16, turn: [-PI, PI], near: 3.2 },
   dolphin: { at: [-1.95, 1.22, -0.90], w: 2.0, h: 1.35, foot: [0, 0, 1.95, 0], az: 0.22, el: 0.22, turn: [-PI, PI], near: 1.6 },
   sardine: { at: [-3.45, 1.95, -4.70], w: 1.35, h: 2.0, foot: [0, 0, 1.22, 0], az: 0.10, el: 0.10, turn: [-PI, PI], near: 2.3 },
   blue: { at: [2.40, 1.45, 0.25], w: 1.80, h: 1.30, foot: [1.75, 0.58, 0, -0.454], az: -0.42, el: 0.12, turn: [-1.45, 0.75], near: 1.2 },
@@ -185,7 +185,7 @@ export class Hall {
     if (!spot) Object.assign(g, tall ? { x: 0.05, y: 0.75, z: -1.3, d: 21.5, az: 0.0, el: 0.44, lift: foot / this.h / 2, blur: 0, focus: 9 } : { x: 0.0, y: 1.05, z: -1.6, d: 15.5, az: 0.0, el: 0.30, lift: foot / this.h / 2, blur: 0, focus: 9 });
     else {
       const s = SPOT[spot], d = max(s.w / (t * this.camera.aspect * 0.90), s.h / (t * room * 0.84), s.near * 1.25);
-      Object.assign(g, { x: s.at[0], y: s.at[1], z: s.at[2], d, az: s.az, el: s.el, lift: foot / this.h / 2, blur: s.w > 1.3 ? 3 : 6, focus: d });
+      Object.assign(g, { x: s.at[0] + (s.pan || 0), y: s.at[1], z: s.at[2], d, az: s.az, el: s.el, lift: foot / this.h / 2, blur: s.w > 1.3 ? 3 : 6, focus: d });
       if (this.loaded) this.shadow(1, 'Near', s.at, max(s.w, s.h) * 1.6 + 0.4, PART[spot]);
       const near = max(s.foot[0], s.foot[2]) * 1.25 + 0.7;
       this.stage.set(s.at[0], s.at[2], near, near * 1.75);
