@@ -13,6 +13,7 @@ export class Water {
     this.cam = new THREE.Camera();
     const tex = { type: HALF, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, depthBuffer: false, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) };
     this.wave = new THREE.WebGLRenderTarget(256, 256, tex);
+    this.ripple = new THREE.WebGLRenderTarget(256, 256, tex);
     this.caustic = new THREE.WebGLRenderTarget(512, 512, tex);
     this.light = new THREE.WebGLRenderTarget(512, 512, tex);
     this.cloud = new THREE.WebGLRenderTarget(512, 512, tex);
@@ -22,7 +23,7 @@ export class Water {
     this.u = { uSun: { value: SUN }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTile: { value: TILE }, tWave: { value: this.wave.texture }, tCaustic: { value: this.caustic.texture }, tLight: { value: this.light.texture },
       tColor: { value: this.frame.texture }, tDepth: { value: this.frame.depthTexture }, tBeam: { value: this.beam.texture }, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() },
       uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uSoft: { value: 1 },
-      uRing: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uNow: { value: 0 }, uScale: { value: 1 }, tCloud: { value: this.cloud.texture } };
+      uRing: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uNow: { value: 0 }, uScale: { value: 1 }, tCloud: { value: this.cloud.texture }, tRipple: { value: this.ripple.texture } };
 
     // 물결: 파장마다 실제 속도(깊은 물 분산식)로 움직이는 사인파의 합
     let seed = 11;
@@ -33,17 +34,23 @@ export class Water {
     }
     const rms = Math.sqrt(list.reduce((s, w) => s + w[2] ** -0.5 / 2, 0));
     const waves = list.map(([x, y, m, p]) => new THREE.Vector4(x, y, (0.135 * m ** -0.25) / rms, p));
-    this.wavePass = this.pass({ uWave: { value: waves }, uTime: this.u.uTime }, `
+    const draw = (list, calm) => this.pass({ uWave: { value: list }, uTime: this.u.uTime }, `
       varying vec2 vUv; uniform float uTime; uniform vec4 uWave[${WAVES}];
       void main(){
         vec2 g = vec2(0.0); float h = 0.0;
         for (int i = 0; i < ${WAVES}; i++) {
           vec4 w = uWave[i]; float m = length(w.xy), k = 6.2831853 * m / ${TILE.toFixed(1)};
-          float a = dot(vUv, w.xy) * 6.2831853 - sqrt(9.81 * k) * uTime * ${CALM} + w.w;
+          float a = dot(vUv, w.xy) * 6.2831853 - sqrt(9.81 * k) * uTime * ${calm} + w.w;
           g += w.xy / m * w.z * cos(a); h += w.z / k * sin(a);
         }
-        gl_FragColor = vec4(g, h, 1.0);
+        gl_FragColor = vec4(g, h, dot(g, g)); // 알파: 기울기의 제곱. 멀어서 뭉개진 잔물결이 얼마나 거칠었는지 되찾는 데 쓴다
       }`);
+    this.wavePass = draw(waves, CALM);
+    // 아래에서 올려다볼 때 쓰는 잔물결. 사방으로 퍼지고, 반짝임이 빠르지 않게 더 천천히 흐른다
+    const fine = [];
+    while (fine.length < WAVES) { const a = rnd() * 6.283, n = 1.6 + 14 * rnd() ** 1.3, x = Math.round(Math.cos(a) * n), y = Math.round(Math.sin(a) * n), m = Math.hypot(x, y); if (m > 1.3) fine.push([x, y, m, rnd() * 6.283]); }
+    const power = Math.sqrt(fine.reduce((t, w) => t + w[2] ** -0.4 / 2, 0));
+    this.ripplePass = draw(fine.map(([x, y, m, p]) => new THREE.Vector4(x, y, (0.135 * m ** -0.2) / power, p)), CALM * 0.42);
 
     // 구름과 거품에 쓰는 무늬. 처음에 한 번만 그린다
     this.cloudPass = this.pass({}, `
@@ -105,12 +112,14 @@ export class Water {
 
     // 합성: 물체 색 x 물을 지나온 비율 + 물빛 + 빛줄기. 물체가 없으면 수면이나 먼바다. 알파에는 초점이 흐려지는 크기를 담는다
     this.mixPass = this.pass(this.u, OCEAN + `
-      varying vec2 vUv; uniform sampler2D tColor, tDepth, tBeam, tWave, tCloud; uniform mat4 uInv, uWorld; uniform vec2 uClip, uPx; uniform vec4 uRing[8]; uniform float uFocus, uSoft, uNow;
+      varying vec2 vUv; uniform sampler2D tColor, tDepth, tBeam, tWave, tCloud, tRipple; uniform mat4 uInv, uWorld; uniform vec2 uClip, uPx; uniform vec4 uRing[8]; uniform float uFocus, uSoft, uNow;
       float gOpen;
-      vec3 sky(vec3 d){
+      vec3 sky(vec3 d, float rough){ // rough: 안 보이는 잔물결이 해를 번지게 하는 정도
         vec3 s = vec3(uSun.x * 1.333, 0.0, uSun.z * 1.333); s.y = sqrt(max(0.0, 1.0 - dot(s, s)));
-        float c = max(dot(d, s), 0.0);
-        return mix(vec3(1.05, 1.08, 1.04), vec3(0.34, 0.54, 0.68), pow(max(d.y, 0.0), 0.45)) * 1.5 + vec3(1.0, 0.95, 0.86) * (pow(c, 6.0) * 1.1 + pow(c, 60.0) * 7.0 + pow(c, 1100.0) * 120.0);
+        float c = max(dot(d, s), 0.0), q = 1.0 + 700.0 * rough * rough;
+        vec2 u = d.xz / (d.y + 0.16) * 0.105 + vec2(0.13, 0.41) + uNow * 0.00022; float cloud = smoothstep(0.42, 0.72, textureLod(tCloud, u, 2.0 + log2(1.0 + rough * 30.0)).r); // 물 위에서 보는 것과 같은 구름
+        vec3 b = mix(vec3(0.96, 1.02, 1.00), vec3(0.17, 0.36, 0.54), pow(max(d.y, 0.0), 0.60));
+        return mix(b, vec3(0.98, 1.00, 0.98), cloud * 0.60) * 1.35 + vec3(1.0, 0.95, 0.86) * (pow(c, 6.0) * 0.7 + pow(c, 60.0) * 4.0 + pow(c, 1100.0 / q) * 120.0 / q);
       }
       // 물보라가 지나간 자리. xy: 퍼져 나가는 물결의 기울기, z: 흰 거품
       vec3 rings(vec2 p, float foot){ // foot: 화소 하나가 덮는 폭(m)
@@ -130,17 +139,23 @@ export class Water {
         vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
         return vec3((w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far, clamp(w1.b * 1.6 + w2.b * 0.5, -1.0, 1.0) * far);
       }
-      // 아래에서 본 수면. 물결마다 하늘이 보이는 곳과 물속이 비치는 곳이 갈린다 (전반사)
+      // 아래에서 본 수면의 기울기(xy). z: 화소보다 잘아서 안 보이는 잔물결의 거칠기. 크기와 방향이 다른 물결을 겹쳐 결이 한쪽으로 쏠리지 않게 한다
+      vec3 ripples(vec2 p){
+        const mat2 A = mat2(-0.35, 0.94, -0.94, -0.35), B = mat2(-0.91, -0.41, 0.41, -0.91), C = mat2(0.17, -0.98, 0.98, 0.17);
+        vec4 a = texture2D(tWave, p / uTile), b = texture2D(tRipple, A * p / 7.3 + 0.37), c = texture2D(tRipple, B * p / 3.1 + 0.71), d = texture2D(tRipple, C * p / 1.45 + 0.13);
+        vec4 lost = max(vec4(a.a - dot(a.rg, a.rg), b.a - dot(b.rg, b.rg), c.a - dot(c.rg, c.rg), d.a - dot(d.rg, d.rg)), 0.0);
+        return vec3(a.rg * 0.50 + b.rg * A * 0.75 + c.rg * B * 0.75 + d.rg * C * 0.50, sqrt(dot(lost, vec4(0.25, 0.56, 0.56, 0.25)) * 0.5));
+      }
+      // 아래에서 본 수면. 물결 하나하나가 하늘을 비추는 쪽과 물속을 비추는 쪽으로 갈린다 (전반사)
       vec3 surface(vec3 dir, float t){
-        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.045);
-        vec3 w = waves(p, far), r = rings(p, t * 0.0012 / max(dir.y, 0.08)); vec2 g = w.xy + r.xy;
+        vec2 p = uEye.xz + dir.xz * t; vec3 w = ripples(p), r = rings(p, t * 0.0012 / max(dir.y, 0.08)); vec2 g = w.xy + r.xy;
         vec3 N = normalize(vec3(g.x, 1.0, g.y)), R = reflect(dir, -N); R.y = -abs(R.y) - 0.02;
-        float ci = max(dot(dir, N), 0.0), k = 1.0 - 1.777 * (1.0 - ci * ci);            // k가 0보다 크면 하늘이 보인다
+        float ci = max(dot(dir, N), 0.0), k = 1.0 - 1.777 * (1.0 - ci * ci), e = 0.02 + 2.2 * w.z;   // k가 0보다 크면 하늘이 보인다
         vec3 T = normalize(dir * 1.333 + N * (sqrt(max(k, 0.0004)) - 1.333 * ci)); T.y = abs(T.y);
-        float open = smoothstep(-0.16 - t * 0.004, 0.42, k);                            // 눈에 안 보이는 잔물결 때문에 경계는 넓게 번진다
+        float open = smoothstep(-e, 0.30 + e, k), deep = clamp(k * 1.5, 0.0, 1.0), lean = dot(g, normalize(uSun.xz)); // deep: 창 안쪽일수록 1
         vec3 under = glow(SKYLIGHT + SUNLIGHT * phase(dot(R, uSun)), 0.0, R.y, 90.0);
         gOpen = open * 0.96 * (1.0 - r.z * 0.8);
-        return mix(mix(under * (1.0 + 0.22 * w.z), sky(T) * (1.0 + 0.30 * w.z), open * 0.96), vec3(0.42, 0.66, 0.70), r.z * 0.75);
+        return mix(mix(under * (1.0 + 0.9 * lean), sky(T, w.z) * clamp(mix(0.62, 1.0, deep) * (1.0 + 1.1 * lean), 0.35, 1.5), open * 0.96), vec3(0.42, 0.66, 0.70), r.z * 0.75);
       }
       // 구름이 있는 하늘
       vec3 heaven(vec3 d, float lod){
@@ -299,6 +314,7 @@ export class Water {
     r.autoClear = true;
     if (this.cloudPass) { draw(this.cloudPass, this.cloud); this.cloudPass = null; }
     draw(this.wavePass, this.wave);
+    draw(this.ripplePass, this.ripple);
     draw(this.causticPass, this.caustic);
     draw(this.lightPass, this.light);
     draw(scene, this.frame, camera);
