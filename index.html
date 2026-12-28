@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AQUALAND</title>
+<meta name="claude:search" content="AQUALAND 바닷속 데모. 혹등고래, 돌고래, 정어리 떼, 열대어가 헤엄치는 바다를 회전, 프리캠, 관전 카메라로 둘러본다.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#05334d">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
+<style>
+:root{color-scheme:dark;--white:#f4f7fa;--accent:#ffbe28;--glass:#0a0e149c;--in:8px;--b:max(var(--in),env(safe-area-inset-bottom))}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+html,body{margin:0;overscroll-behavior:none;overflow:hidden;width:100%;height:100%;background:#05334d;color:var(--white);font:600 14px/1.4 'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation}
+button:active{background-color:#ffffff38}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+[hidden]{display:none!important}
+svg{display:block;pointer-events:none}
+#sea{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:0}
+#sea:active{cursor:grabbing}
+#lower{position:absolute;left:max(var(--in),env(safe-area-inset-left));right:max(var(--in),env(safe-area-inset-right));bottom:var(--b);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+#lower button,.analog{pointer-events:auto}
+#cameras,#trackbar{display:flex;background:var(--glass);height:44px}
+#cameras button,#trackbar button{width:56px;height:44px}
+#cameras .active{color:var(--accent);box-shadow:inset 0 -3px var(--accent)}
+#pilot{display:flex;width:100%;max-width:900px;justify-content:space-between;align-items:center;padding:0 12px}
+.analog{width:112px;height:112px;background:var(--glass);border-radius:50%;touch-action:none;display:grid;place-items:center}
+.analog i{pointer-events:none;border-radius:50%;width:40%;height:40%;background:#fffc}
+#height{display:flex;flex-direction:column-reverse;gap:2px}
+#height button{width:52px;height:52px;background:var(--glass);touch-action:none}
+@media(orientation:landscape) and (max-height:610px){
+#lower{gap:6px}
+#cameras{position:fixed;right:max(var(--in),env(safe-area-inset-right));bottom:var(--b);flex-direction:column;height:auto}
+#cameras button{width:46px;height:44px}
+#pilot{padding-right:70px}
+}
+#load{position:absolute;inset:0;display:grid;place-items:center;background:#05334d;transition:opacity .7s;pointer-events:none}
+#load.done{opacity:0}
+#load div{width:140px;height:2px;background:#ffffff2e}
+#bar{display:block;height:100%;background:var(--white);transform:scaleX(0);transform-origin:left;transition:transform .2s}
+#fail{margin:0;padding:0 24px;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="sea" aria-label="바닷속"></canvas>
+<div id="lower" hidden>
+  <div id="pilot" hidden><div class="analog"><i></i></div><div id="height"></div></div>
+  <div id="trackbar" hidden></div>
+  <nav id="cameras" aria-label="카메라"></nav>
+</div>
+<div id="load"><div><i id="bar"></i></div><p id="fail" hidden>바다를 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.</p></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
