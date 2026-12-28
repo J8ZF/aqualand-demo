@@ -15,12 +15,14 @@ export class Water {
     this.wave = new THREE.WebGLRenderTarget(256, 256, tex);
     this.caustic = new THREE.WebGLRenderTarget(512, 512, tex);
     this.light = new THREE.WebGLRenderTarget(512, 512, tex);
+    this.cloud = new THREE.WebGLRenderTarget(512, 512, tex);
     this.frame = new THREE.WebGLRenderTarget(4, 4, { type: HALF, samples: 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
     this.beam = new THREE.WebGLRenderTarget(4, 4, { type: HALF, depthBuffer: false });
     this.view = new THREE.WebGLRenderTarget(4, 4, { type: HALF, depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
     this.u = { uSun: { value: SUN }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTile: { value: TILE }, tWave: { value: this.wave.texture }, tCaustic: { value: this.caustic.texture }, tLight: { value: this.light.texture },
       tColor: { value: this.frame.texture }, tDepth: { value: this.frame.depthTexture }, tBeam: { value: this.beam.texture }, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() },
-      uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uSoft: { value: 1 } };
+      uClip: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, tView: { value: this.view.texture }, uFocus: { value: 12 }, uSoft: { value: 1 },
+      uRing: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uNow: { value: 0 }, uScale: { value: 1 }, tCloud: { value: this.cloud.texture } };
 
     // 물결: 파장마다 실제 속도(깊은 물 분산식)로 움직이는 사인파의 합
     let seed = 11;
@@ -42,6 +44,14 @@ export class Water {
         }
         gl_FragColor = vec4(g, h, 1.0);
       }`);
+
+    // 구름과 거품에 쓰는 무늬. 처음에 한 번만 그린다
+    this.cloudPass = this.pass({}, `
+      varying vec2 vUv;
+      float h(vec2 p, float n){ p = mod(p, n); return fract(sin(dot(p, vec2(127.1, 311.7)) + n * 1.7) * 43758.5453); }
+      float v(vec2 p, float n){ vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); return mix(mix(h(i, n), h(i + vec2(1, 0), n), f.x), mix(h(i + vec2(0, 1), n), h(i + vec2(1, 1), n), f.x), f.y); }
+      float fbm(vec2 p, float n){ float s = 0.0, a = 0.5; for (int i = 0; i < 7; i++) { s += a * v(p * n, n); n *= 2.0; a *= 0.53; } return s; }
+      void main(){ vec2 w = vec2(fbm(vUv, 4.0), fbm(vUv + 0.37, 4.0)) - 0.5; float a = fbm(vUv + w * 0.16, 4.0), b = 1.0 - abs(fbm(vUv + w * 0.10, 9.0) * 2.0 - 1.0); gl_FragColor = vec4(a, b, 0.0, 1.0); }`);
 
     // 코스틱: 수면 격자를 꺾인 햇빛대로 옮기고, 좁아진 만큼 밝게 쌓는다
     const N = 200, pos = [], idx = [];
@@ -79,13 +89,14 @@ export class Water {
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
         vec3 dir = normalize((uWorld * vec4(r, 0.0)).xyz);
         float z = texture2D(tDepth, vUv).r, len = z >= 1.0 ? 70.0 : uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s;
-        if (dir.y > 0.0) len = min(len, -EYE.y / dir.y);
-        len = min(len, 70.0);
+        if (uEye.y + dir.y * 0.14 > 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, min(len, 70.0)); return; }
+        if (dir.y > 0.0) len = min(len, max(-uEye.y, 0.0) / dir.y);
+        len = clamp(len, 0.01, 70.0);
         vec2 g = mod(floor(gl_FragCoord.xy), 4.0); float n = (mod(g.x * 5.0 + g.y * 10.0 + floor(g.x * 0.5) * 3.0 + floor(g.y * 0.5) * 7.0, 16.0) + 0.5) / 16.0;
         vec3 sum = vec3(0.0); float prev = 0.0;
         for (int i = 0; i < 18; i++) {
           float f = (float(i) + 1.0) / 18.0, t1 = len * f * f, t = mix(prev, t1, n), dt = t1 - prev; prev = t1;
-          vec3 p = EYE + dir * t;
+          vec3 p = uEye + dir * t;
           sum += exp(-EXT * t + DOWN * p.y) * lit(p) * dt;
         }
         sum *= SUNLIGHT * phase(dot(dir, uSun));
@@ -94,24 +105,72 @@ export class Water {
 
     // 합성: 물체 색 x 물을 지나온 비율 + 물빛 + 빛줄기. 물체가 없으면 수면이나 먼바다. 알파에는 초점이 흐려지는 크기를 담는다
     this.mixPass = this.pass(this.u, OCEAN + `
-      varying vec2 vUv; uniform sampler2D tColor, tDepth, tBeam, tWave; uniform mat4 uInv, uWorld; uniform vec2 uClip, uPx; uniform float uFocus, uSoft;
+      varying vec2 vUv; uniform sampler2D tColor, tDepth, tBeam, tWave, tCloud; uniform mat4 uInv, uWorld; uniform vec2 uClip, uPx; uniform vec4 uRing[8]; uniform float uFocus, uSoft, uNow;
+      float gOpen;
       vec3 sky(vec3 d){
         vec3 s = vec3(uSun.x * 1.333, 0.0, uSun.z * 1.333); s.y = sqrt(max(0.0, 1.0 - dot(s, s)));
         float c = max(dot(d, s), 0.0);
         return mix(vec3(1.05, 1.08, 1.04), vec3(0.34, 0.54, 0.68), pow(max(d.y, 0.0), 0.45)) * 1.5 + vec3(1.0, 0.95, 0.86) * (pow(c, 6.0) * 1.1 + pow(c, 60.0) * 7.0 + pow(c, 1100.0) * 120.0);
       }
+      // 물보라가 지나간 자리. xy: 퍼져 나가는 물결의 기울기, z: 흰 거품
+      vec3 rings(vec2 p, float foot){ // foot: 화소 하나가 덮는 폭(m)
+        vec3 o = vec3(0.0); float white = 0.0;
+        for (int i = 0; i < 8; i++) {
+          vec4 r = uRing[i]; float age = uNow - r.z; if (r.w <= 0.0 || age > 6.0 + r.w * 2.5) continue;
+          vec2 d = p - r.xy; float l = length(d) + 1e-3, front = r.w * 0.5 + age * (0.9 + 0.32 * r.w), wide = 0.16 * r.w + 0.10 * age + 0.08; if (l > front + wide * 4.0) continue;
+          float q = (l - front) / wide, k = smoothstep(r.w * (1.0 + 0.35 * (1.0 - exp(-age))), r.w * 0.15, l) * exp(-age / (1.2 + r.w * 0.55)) * smoothstep(0.0, 0.25, age);
+          o.xy += d / l * sin(q * 3.6) * exp(-q * q * 0.55) * 0.34 * exp(-age * 0.42);
+          white = max(white, k);
+        }
+        if (white > 0.0) o.z = smoothstep(1.02 - white * 0.80, 1.55 - white * 0.80, textureLod(tCloud, p * 0.17 + uNow * 0.004, log2(1.0 + foot * 87.0)).g * 0.55 + textureLod(tCloud, p * 0.61 - uNow * 0.007, log2(1.0 + foot * 312.0)).g * 0.45 + textureLod(tCloud, p * 0.09, 0.0).r * 0.25) * min(0.92, white * 1.5);
+        return o;
+      }
+      // 수면의 기울기(xy)와 물마루(z)
+      vec3 waves(vec2 p, float far){
+        vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
+        return vec3((w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far, clamp(w1.b * 1.6 + w2.b * 0.5, -1.0, 1.0) * far);
+      }
       // 아래에서 본 수면. 물결마다 하늘이 보이는 곳과 물속이 비치는 곳이 갈린다 (전반사)
       vec3 surface(vec3 dir, float t){
-        vec2 p = EYE.xz + dir.xz * t; float far = exp(-t * 0.045);
-        vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
-        vec2 g = (w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far;
+        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.045);
+        vec3 w = waves(p, far), r = rings(p, t * 0.0012 / max(dir.y, 0.08)); vec2 g = w.xy + r.xy;
         vec3 N = normalize(vec3(g.x, 1.0, g.y)), R = reflect(dir, -N); R.y = -abs(R.y) - 0.02;
         float ci = max(dot(dir, N), 0.0), k = 1.0 - 1.777 * (1.0 - ci * ci);            // k가 0보다 크면 하늘이 보인다
         vec3 T = normalize(dir * 1.333 + N * (sqrt(max(k, 0.0004)) - 1.333 * ci)); T.y = abs(T.y);
         float open = smoothstep(-0.16 - t * 0.004, 0.42, k);                            // 눈에 안 보이는 잔물결 때문에 경계는 넓게 번진다
-        float crest = clamp(w1.b * 1.6 + w2.b * 0.5, -1.0, 1.0) * far;                  // 물마루가 빛을 모아 조금 밝다
         vec3 under = glow(SKYLIGHT + SUNLIGHT * phase(dot(R, uSun)), 0.0, R.y, 90.0);
-        return mix(under * (1.0 + 0.22 * crest), sky(T) * (1.0 + 0.30 * crest), open * 0.96);
+        gOpen = open * 0.96 * (1.0 - r.z * 0.8);
+        return mix(mix(under * (1.0 + 0.22 * w.z), sky(T) * (1.0 + 0.30 * w.z), open * 0.96), vec3(0.42, 0.66, 0.70), r.z * 0.75);
+      }
+      // 구름이 있는 하늘
+      vec3 heaven(vec3 d, float lod){
+        vec3 c = airSky(d), s = airSun(); vec2 q = d.xz / (max(d.y, 0.0) + 0.16) * 0.105 + vec2(0.13, 0.41) + uNow * 0.00022, e = s.xz * 0.012;
+        float a = textureLod(tCloud, q, lod).r, b = textureLod(tCloud, q + e, lod + 1.0).r, k = smoothstep(0.47, 0.70, a) * smoothstep(0.010, 0.16, d.y);
+        vec3 body = mix(vec3(0.46, 0.55, 0.64), vec3(0.98, 0.96, 0.92), clamp(0.62 + (a - b) * 5.0 - (a - 0.60) * 0.9, 0.0, 1.0));
+        return mix(c, body, k * 0.82) + vec3(1.0, 0.95, 0.84) * pow(max(dot(d, s), 0.0), 2600.0) * 26.0 * (1.0 - k) * step(lod, 0.5);
+      }
+      // 위에서 본 수면까지의 거리. 물결의 높이까지 따라간다
+      float reach(vec3 dir){
+        if (dir.y > -0.0006) return 1e5;
+        float t = max(uEye.y, 0.0) / -dir.y, k = smoothstep(0.0, 0.10, -dir.y);
+        for (int i = 0; i < 3; i++) { vec2 p = uEye.xz + dir.xz * t; t = max(0.02, (uEye.y - textureLod(tWave, p / uTile, max(0.0, log2(t * 0.022 / max(-dir.y, 0.05)))).b * k * exp(-t * 0.02)) / -dir.y); }
+        return t;
+      }
+      // 위에서 본 바다. 하늘이 비치는 만큼과 물속이 들여다보이는 만큼을 각도로 나눈다. path: 물속 물체까지 물을 지나는 거리
+      vec3 top(vec3 dir, float t, vec3 thing, float path){
+        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.010), wide = 1.0 - exp(-t * 0.03);
+        vec3 w = waves(p, far), r = rings(p, t * 0.0012 / max(-dir.y, 0.08)), big = texture2D(tWave, mat2(0.88, 0.47, -0.47, 0.88) * p / 67.0 + 0.19).rgb;
+        float patchy = 0.62 + 0.76 * texture2D(tCloud, p * 0.0043 + uNow * 0.0004).r;  // 바람이 스치는 곳과 잔잔한 곳. 같은 무늬가 되풀이되어 보이지 않게 한다
+        vec2 g = w.xy * patchy * 0.95 + big.xy * 0.55 + r.xy;
+        g += (mat2(0.8, -0.6, 0.6, 0.8) * texture2D(tWave, mat2(0.8, 0.6, -0.6, 0.8) * p / 2.3 + 0.53).rg * 0.34 + mat2(-0.6, -0.8, 0.8, -0.6) * texture2D(tWave, mat2(-0.6, 0.8, -0.8, -0.6) * p / 0.71 + 0.11).rg * 0.26) * exp(-t * 0.035) * patchy; // 가까이에서만 보이는 잔물결
+        vec3 N = normalize(vec3(-g.x, 1.0, -g.y)), V = -dir; float ci = max(dot(V, N), 0.03), F = 0.02 + 0.98 * pow(1.0 - ci, 5.0) / (1.0 + 0.9 * wide);
+        vec3 R = reflect(dir, N); R.y = abs(R.y) + 0.02 + 0.10 * wide; R = normalize(R); vec3 T = refract(dir, N, 0.75), s = airSun();
+        vec3 light = SKYLIGHT * 1.15 + SUNLIGHT * phase(dot(T, uSun)), c = glow(light, 0.0, T.y, path) + thing * 0.55 * exp(-(EXT + DOWN * 0.6) * path);
+        c += vec3(0.010, 0.060, 0.062) * clamp(w.z * 1.3 + big.z * 0.25 + 0.25, 0.0, 1.2) * (0.4 + 0.6 * pow(max(dot(dir, s) * 0.5 + 0.5, 0.0), 3.0)); // 얇은 물마루로 빛이 비친다
+        c = mix(c, heaven(R, 3.4 + wide), F);
+        float m = max(dot(R, s), 0.0), e = mix(900.0, 90.0, wide); c += vec3(1.0, 0.94, 0.82) * pow(m, e) * mix(9.0, 1.1, wide) * F * 6.0; // 햇빛 반짝임
+        c = mix(c, vec3(0.70, 0.79, 0.83) * (0.82 + 0.25 * N.x), r.z * 0.92);
+        return mix(c, airSky(vec3(dir.x, 0.012, dir.z)), 1.0 - exp(-t * 0.0021));
       }
       vec3 beamAt(float near){ // 거리가 비슷한 칸끼리만 섞어 윤곽이 번지지 않게 한다
         vec4 sum = vec4(0.0);
@@ -121,22 +180,36 @@ export class Water {
       void main(){
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
         vec3 dir = normalize((uWorld * vec4(r, 0.0)).xyz);
-        vec4 px = texture2D(tColor, vUv); float up = dir.y > 0.0004 ? -EYE.y / dir.y : 1e5, z = texture2D(tDepth, vUv).r;
+        // 렌즈 바로 앞이 물 위인지 물속인지. 수면에 걸치면 화면이 위아래로 나뉜다
+        float line = uEye.y + dir.y * 0.14 + (abs(uEye.y) < 0.3 ? texture2D(tWave, (uEye.xz + dir.xz * 0.5) / 2.2).b * 0.05 : 0.0); bool dry = line > 0.0;
+        float up = dry ? reach(dir) : dir.y > 0.0004 ? max(-uEye.y, 0.001) / dir.y : 1e5, near = uClip.x * uClip.y;
+        vec2 uv = vUv; vec4 px = texture2D(tColor, uv); float z = texture2D(tDepth, uv).r;
+        if (up < 120.0 && near / (uClip.y - z * (uClip.y - uClip.x)) * s > up) { // 수면 너머에 있는 것은 물결 따라 일렁인다
+          vec2 q = vUv + waves(uEye.xz + dir.xz * up, exp(-up * 0.03)).xy * 0.075 / (1.0 + up * 0.10); vec4 b = texture2D(tColor, q); float zb = texture2D(tDepth, q).r;
+          if (near / (uClip.y - zb * (uClip.y - uClip.x)) * s > up) { uv = q; px = b; z = zb; }
+        }
         vec4 res = vec4(0.0);
-        if (px.a < 0.996) { // 물 또는 수면
-          float len = min(up, 400.0); vec3 c = up < 160.0 ? surface(dir, up) : vec3(0.0);
-          c = c * exp(-EXT * len) + glow(SKYLIGHT, -EYE.y, dir.y, len) + beamAt(min(len, 70.0));
-          res = vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.006));
+        #define BLUR(l, m) min(max(0.0, abs(1.0 / (l) - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, m)
+        if (px.a < 0.996) { // 물, 수면, 하늘
+          float len = clamp(up, 0.02, 400.0); vec3 c;
+          if (dry) c = up < 9e4 ? top(dir, up, vec3(0.0), 60.0) : heaven(dir, 0.0);
+          else { c = up < 160.0 ? surface(dir, up) : vec3(0.0); c = c * exp(-EXT * len) + glow(SKYLIGHT, max(-uEye.y, 0.0), dir.y, len) + beamAt(min(len, 70.0)); }
+          res = vec4(c, BLUR(len, 0.006) * (dry ? 0.5 : 1.0));
         }
         if (px.a > 0.004) { // 생물. 윤곽에서는 뒤의 물과 덮인 만큼만 섞어 계단이 지지 않게 한다
-          if (px.a < 0.996) z = min(z, min(min(texture2D(tDepth, vUv + vec2(uPx.x, 0.0)).r, texture2D(tDepth, vUv - vec2(uPx.x, 0.0)).r), min(texture2D(tDepth, vUv + vec2(0.0, uPx.y)).r, texture2D(tDepth, vUv - vec2(0.0, uPx.y)).r)));
-          float len = min(uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s, 400.0);
-          vec3 c = px.rgb / px.a * exp(-EXT * len) + glow(SKYLIGHT, -EYE.y, dir.y, len) + beamAt(min(len, 70.0));
-          // 가까이서 볼 때도 깊이가 느껴지게, 초점보다 뒤에 있는 것은 물색으로 물러난다
-          c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), -EYE.y, dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
-          res = mix(res, vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.010)), px.a);
+          if (px.a < 0.996) z = min(z, min(min(texture2D(tDepth, uv + vec2(uPx.x, 0.0)).r, texture2D(tDepth, uv - vec2(uPx.x, 0.0)).r), min(texture2D(tDepth, uv + vec2(0.0, uPx.y)).r, texture2D(tDepth, uv - vec2(0.0, uPx.y)).r)));
+          float len = min(near / (uClip.y - z * (uClip.y - uClip.x)) * s, 400.0); vec3 c = px.rgb / px.a;
+          if (dry) c = len < up ? mix(c, airSky(vec3(dir.x, 0.012, dir.z)), 1.0 - exp(-len * 0.0021)) : top(dir, up, c, len - up);
+          else {
+            float l = min(len, up); if (len > up) { vec3 f = surface(dir, up); c = mix(f, c, max(gOpen * 0.85, 0.42)); }
+            c = c * exp(-EXT * l) + glow(SKYLIGHT, max(-uEye.y, 0.0), dir.y, l) + beamAt(min(l, 70.0));
+            // 가까이서 볼 때도 깊이가 느껴지게, 초점보다 뒤에 있는 것은 물색으로 물러난다
+            if (len < up) c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), max(-uEye.y, 0.0), dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
+          }
+          res = mix(res, vec4(c, BLUR(len, 0.010)), px.a);
         }
-        if (broken(res.rgb)) res = vec4(glow(SKYLIGHT + SUNLIGHT * 0.5, -EYE.y, dir.y, 60.0), 0.0);
+        if (abs(line) < 0.0022) res.rgb *= mix(0.45, 1.0, smoothstep(0.0, 0.0022, abs(line))); // 렌즈에 걸친 물의 얇은 테두리
+        if (broken(res.rgb)) res = vec4(glow(SKYLIGHT + SUNLIGHT * 0.5, max(-uEye.y, 0.0), dir.y, 60.0), 0.0);
         res = vec4(min(res.rgb, vec3(12.0)), clamp(res.a * uSoft / uPx.y, 0.0, 64.0));
         gl_FragColor = res;
       }`);
@@ -174,14 +247,13 @@ export class Water {
       }`);
 
     // 떠다니는 부유물. 카메라 둘레 상자 안에서 돌려 쓴다
-    this.uScale = { value: 1 };
     this.snowScene = new THREE.Scene().add(this.snow(700, 11, 1.25, rnd), this.snow(260, 2.4, 0.24, rnd)); // 멀리 보이는 것, 가까이서 보이는 잔것
   }
 
   snow(count, box, size, rnd) {
     const P = new Float32Array(count * 3).map(() => rnd()), A = new Float32Array(count).map(() => rnd());
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(P, 3)).setAttribute('aSize', new THREE.BufferAttribute(A, 1));
-    const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { ...this.u, uScale: this.uScale, uBox: { value: box }, uSize: { value: size } }, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { ...this.u, uBox: { value: box }, uSize: { value: size } }, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       vertexShader: `attribute float aSize; uniform vec3 uEye, uSun; uniform float uTime, uScale, uTile, uBox, uSize; uniform sampler2D tLight; varying float vA, vZ;
         void main(){
           vec3 b = vec3(uBox), p = position * b + vec3(sin(uTime * 0.11 + aSize * 40.0) * 0.5, -uTime * (0.015 + 0.03 * aSize), cos(uTime * 0.09 + aSize * 70.0) * 0.5) * sqrt(uSize);
@@ -189,7 +261,7 @@ export class Water {
           vec4 v = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * v; vZ = -v.z;
           float r = (0.0016 + 0.0042 * pow(aSize, 6.0)) * uSize * uScale / max(vZ, 0.02), k = max(r, 1.0);
           float c = min(textureLod(tLight, (p.xz - uSun.xz / uSun.y * p.y) / uTile, 1.0).r, 2.5);
-          vA = min(r * r, 1.0) * smoothstep(0.5, 0.27, d) * smoothstep(0.011, 0.055, d) * (0.10 + 0.18 * c) * step(p.y, -0.02) * exp(p.y * 0.03) / (1.0 + max(0.0, r - 6.0) * 0.2);
+          vA = min(r * r, 1.0) * smoothstep(0.5, 0.27, d) * smoothstep(0.011, 0.055, d) * (0.10 + 0.18 * c) * step(p.y, -0.02) * step(uEye.y, 0.0) * exp(p.y * 0.03) / (1.0 + max(0.0, r - 6.0) * 0.2);
           gl_PointSize = min(k * 2.0 + 1.0, 60.0);
         }`,
       fragmentShader: `varying float vA, vZ; uniform sampler2D tDepth; uniform vec2 uClip, uPx;
@@ -221,10 +293,11 @@ export class Water {
     u.uInv.value.copy(camera.projectionMatrixInverse);
     u.uWorld.value.copy(camera.matrixWorld);
     u.uClip.value.set(camera.near, camera.far);
-    this.uScale.value = this.frame.height / Math.tan((camera.fov * Math.PI) / 360) / 2;
+    u.uScale.value = this.frame.height / Math.tan((camera.fov * Math.PI) / 360) / 2;
     const draw = (what, target, cam = this.cam) => { r.setRenderTarget(target); r.render(what, cam); };
     r.setClearColor(0, 0);
     r.autoClear = true;
+    if (this.cloudPass) { draw(this.cloudPass, this.cloud); this.cloudPass = null; }
     draw(this.wavePass, this.wave);
     draw(this.causticPass, this.caustic);
     draw(this.lightPass, this.light);

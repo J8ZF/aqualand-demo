@@ -4,6 +4,7 @@ import { Pod } from './ai/dolphin.js';
 import { Shoal } from './ai/sardine.js';
 import { BlueTangs, Clowns, YellowTangs } from './ai/reef.js';
 import { V } from './ai/move.js';
+import { Splash } from './splash.js';
 
 export const MODELS = ['Humpback', 'WhiteSidedDolphin', 'Sardine', 'YellowTang', 'BlueTang', 'Clownfish'];
 
@@ -11,6 +12,7 @@ const STEP = 1 / 30; // 움직임을 계산하는 박자
 
 export class Life {
   constructor(models, scene, uniforms, sardines) {
+    this.splash = new Splash(uniforms);
     this.whale = new Whale(models, scene, uniforms);
     this.pod = new Pod(models, scene, uniforms);
     this.shoal = new Shoal(models, scene, uniforms, sardines);
@@ -37,8 +39,9 @@ export class Life {
   }
   update(dt) {
     this.rest += dt;
-    while (this.rest >= STEP) { this.rest -= STEP; this.time += STEP; for (const k of this.kinds) k.step(STEP, this.time, this); }
+    while (this.rest >= STEP) { this.rest -= STEP; this.splash.time = this.time += STEP; for (const k of this.kinds) k.step(STEP, this.time, this); }
     for (const k of this.kinds) k.show(this.rest / STEP, dt);
+    this.splash.update(this.time + this.rest - STEP); // 생물은 한 박자 늦게 그려지므로 물보라도 맞춘다
   }
   // 화면 어디에 얼마만 하게 보이는지 (탭해서 고르기, 관전 대상 찾기)
   project(camera, height) {

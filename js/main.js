@@ -22,6 +22,7 @@ async function start() {
 
   const models = await loadModels(MODELS, (p) => { $('bar').style.transform = `scaleX(${p})`; });
   const water = new Water(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(43, 1.7, 0.07, 300), life = new Life(models, scene, water.u, Math.min(innerWidth, innerHeight) < 600 ? 1300 : 2000);
+  water.snowScene.add(life.splash.mesh);
   const view = new View(camera, () => {
     for (const b of $('cameras').children) { const on = b.dataset.act === `camera:${view.mode}`; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }
     $('pilot').hidden = view.mode !== 'free';

@@ -75,6 +75,15 @@ void main(){
   c += uSilver * vec3(0.70, 1.0, 1.0) * pow(max(dot(R, uSun), 0.0), 5.0) * 0.45 * (1.0 - 0.75 * far); // 은빛 몸이 해를 받아 번쩍인다
   c += env * (0.025 + 0.34 * pow(1.0 - nv, 4.0) * (1.0 - 0.8 * vThin));                          // 젖은 표면의 반사
   c = mix(c, around(-V, depth) * 0.9, 0.55 * pow(1.0 - nv, 2.6) * (1.0 - 0.8 * vThin));          // 가장자리는 뒤쪽 물에 녹아든다
+  // 물 밖: 햇볕과 하늘빛을 받고, 젖은 몸이 번들거린다
+  float dry = smoothstep(-0.10, 0.12, vW.y);
+  if (dry > 0.0) {
+    vec3 S = airSun(), W = reflect(-V, N); float sunny = smoothstep(-0.22, 0.92, dot(N, S)), high = N.y * 0.5 + 0.5;
+    vec3 o = (vCol + 0.016) * (mix(vec3(0.10, 0.19, 0.24), vec3(0.23, 0.30, 0.44), high) + vec3(0.86, 0.79, 0.67) * sunny);
+    o = mix(o, W.y > 0.0 ? airSky(W) : mix(vec3(0.04, 0.14, 0.19), airSky(vec3(W.x, 0.0, W.z)), exp(W.y * 5.0)), 0.035 + 0.50 * pow(1.0 - nv, 4.0));
+    o += vec3(1.0, 0.95, 0.85) * (pow(max(dot(W, S), 0.0), 90.0) * 0.9 + pow(max(dot(W, S), 0.0), 14.0) * 0.10);
+    c = mix(c, o, dry);
+  }
   if (broken(c)) c = vCol * 0.2;
   gl_FragColor = vec4(min(c, vec3(6.0)), 1.0);
 }`;
