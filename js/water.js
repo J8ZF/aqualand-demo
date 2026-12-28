@@ -139,12 +139,24 @@ export class Water {
         vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
         return vec3((w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far, clamp(w1.b * 1.6 + w2.b * 0.5, -1.0, 1.0) * far);
       }
+      // 무늬를 되풀이 없이 끝없이 펼친다. 세모 칸마다 무늬의 아무 데나 떼어 와 이웃 칸과 섞는다.
+      // 가중치의 제곱합을 1로 맞춰 섞어도 물결의 세기가 줄지 않는다. xy: 기울기, z: 높이, w: 화소보다 잘아서 뭉개진 기울기의 분산
+      vec2 gU, gV; // 화소 하나가 수면에서 덮는 폭 (m)
+      vec2 dice(vec2 v){ vec3 a = fract(v.xyx * vec3(0.1031, 0.1030, 0.0973)); a += dot(a, a.yzx + 33.33); return fract((a.xx + a.yz) * a.zy); }
+      vec4 endless(sampler2D s, vec2 p, mat2 m, float size){
+        vec2 u = m * p / size, dx = m * gU / size, dy = m * gV / size, q = mat2(1.0, 0.0, -0.57735, 1.15470) * u * 1.3 + size, b = floor(q); vec3 f = vec3(fract(q), 0.0); f.z = 1.0 - f.x - f.y;
+        float up = step(f.z, 0.0); vec3 w = up > 0.5 ? vec3(-f.z, 1.0 - f.y, 1.0 - f.x) : vec3(f.z, f.y, f.x); w /= length(w);
+        vec4 x = textureGrad(s, u + dice(b + up), dx, dy), y = textureGrad(s, u + dice(b + vec2(up, 1.0 - up)), dx, dy), z = textureGrad(s, u + dice(b + vec2(1.0 - up, up)), dx, dy);
+        return vec4((x.rgb * w.x + y.rgb * w.y + z.rgb * w.z), max(dot(w * w, vec3(x.a - dot(x.rg, x.rg), y.a - dot(y.rg, y.rg), z.a - dot(z.rg, z.rg))), 0.0));
+      }
       // 아래에서 본 수면의 기울기(xy). z: 화소보다 잘아서 안 보이는 잔물결의 거칠기. 크기와 방향이 다른 물결을 겹쳐 결이 한쪽으로 쏠리지 않게 한다
       vec3 ripples(vec2 p){
-        const mat2 A = mat2(-0.35, 0.94, -0.94, -0.35), B = mat2(-0.91, -0.41, 0.41, -0.91), C = mat2(0.17, -0.98, 0.98, 0.17);
-        vec4 a = texture2D(tWave, p / uTile), b = texture2D(tRipple, A * p / 7.3 + 0.37), c = texture2D(tRipple, B * p / 3.1 + 0.71), d = texture2D(tRipple, C * p / 1.45 + 0.13);
-        vec4 lost = max(vec4(a.a - dot(a.rg, a.rg), b.a - dot(b.rg, b.rg), c.a - dot(c.rg, c.rg), d.a - dot(d.rg, d.rg)), 0.0);
-        return vec3(a.rg * 0.50 + b.rg * A * 0.75 + c.rg * B * 0.75 + d.rg * C * 0.50, sqrt(dot(lost, vec4(0.25, 0.56, 0.56, 0.25)) * 0.5));
+        const mat2 A = mat2(-0.35, 0.94, -0.94, -0.35), B = mat2(-0.91, -0.41, 0.41, -0.91), C = mat2(0.17, -0.98, 0.98, 0.17), D = mat2(0.80, 0.60, -0.60, 0.80);
+        vec4 a = endless(tWave, p, mat2(1.0), uTile), b = endless(tRipple, p, A, 7.3), c = endless(tRipple, p, B, 3.1), d = endless(tRipple, p, C, 1.45), l = endless(tWave, p, D, 41.0);
+        // 바람이 스치는 데는 출렁이고 비껴간 데는 잔잔하다. 같은 크기의 조각이 고르게 깔리면 되풀이처럼 보인다
+        float gust = textureLod(tCloud, p * 0.019 + uNow * 0.0006, 2.0).r * 0.65 + textureLod(tCloud, p.yx * 0.047 - uNow * 0.0009, 2.0).r * 0.35, k = mix(0.48, 1.05, smoothstep(0.38, 0.62, gust));
+        vec4 m = vec4(0.50, mix(0.75, 0.75 * k, 0.6), 0.75 * k, 0.42 * k * k);
+        return vec3(a.rg * m.x + b.rg * A * m.y + c.rg * B * m.z + d.rg * C * m.w + l.rg * D * 0.45, sqrt(dot(vec4(a.a, b.a, c.a, d.a), m * m) * 0.5));
       }
       // 아래에서 본 수면. 물결 하나하나가 하늘을 비추는 쪽과 물속을 비추는 쪽으로 갈린다 (전반사)
       vec3 surface(vec3 dir, float t){
@@ -198,6 +210,7 @@ export class Water {
         // 렌즈 바로 앞이 물 위인지 물속인지. 수면에 걸치면 화면이 위아래로 나뉜다
         float line = uEye.y + dir.y * 0.14 + (abs(uEye.y) < 0.3 ? texture2D(tWave, (uEye.xz + dir.xz * 0.5) / 2.2).b * 0.05 : 0.0); bool dry = line > 0.0;
         float up = dry ? reach(dir) : dir.y > 0.0004 ? max(-uEye.y, 0.001) / dir.y : 1e5, near = uClip.x * uClip.y;
+        { vec2 q = uEye.xz + dir.xz * min(up, 1e4); gU = dFdx(q); gV = dFdy(q); }
         vec2 uv = vUv; vec4 px = texture2D(tColor, uv); float z = texture2D(tDepth, uv).r;
         if (up < 120.0 && near / (uClip.y - z * (uClip.y - uClip.x)) * s > up) { // 수면 너머에 있는 것은 물결 따라 일렁인다
           vec2 q = vUv + waves(uEye.xz + dir.xz * up, exp(-up * 0.03)).xy * 0.075 / (1.0 + up * 0.10); vec4 b = texture2D(tColor, q); float zb = texture2D(tDepth, q).r;
