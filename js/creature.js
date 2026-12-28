@@ -45,44 +45,45 @@ varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform
 vec3 wheel(float l){
   vec3 c = mix(vec3(0.075, 0.066, 0.165), vec3(0.090, 0.190, 0.340), smoothstep(0.02, 0.34, l));
   c = mix(c, vec3(0.270, 0.550, 0.660), smoothstep(0.28, 0.60, l));
-  return mix(c, vec3(1.020, 1.330, 1.220), smoothstep(0.56, 0.96, l));
+  return mix(c, vec3(1.030, 1.285, 1.275), smoothstep(0.56, 0.96, l));
 }
-// 그 방향의 물이 몸에 비치는 빛. 위쪽은 하늘이 보이는 밝은 창이다
-vec3 around(vec3 d, float depth){
-  vec3 c = glow(SKYLIGHT + SUNLIGHT * phase(dot(d, uSun)), depth, min(d.y, 0.55), 70.0);
-  return c + vec3(0.80, 0.98, 0.96) * exp(-(EXT * 0.6 + DOWN * 0.4) * depth) * (smoothstep(0.60, 0.86, d.y) * 0.8 + pow(max(dot(d, uSun), 0.0), 40.0) * 2.6);
+// 셀셰이딩: 빛을 받는 면과 그늘을 두 단계로 나눈다. x: 빛을 받는지, y: 둘이 만나는 경계(터미네이터)인지
+vec2 cel(float s, float at){
+  float e = clamp(fwidth(s), 0.0, 0.30), d = s - at;
+  return vec2(smoothstep(-0.022 - e, 0.022 + e, d), exp(-pow(abs(d + 0.035) / (0.060 + e * 0.6), 2.0)) * smoothstep(0.30, 0.10, e));
 }
+// 경계에 도는 색. 밝기는 그대로 두고 색만 진하게 한다
+vec3 seam(vec3 c, vec3 tint, float k){ const vec3 L = vec3(0.25, 0.60, 0.15); return mix(c, tint / dot(tint, L) * (dot(c, L) * 1.08 + 0.006), k); }
 void main(){
   vec3 V = unit(uEye - vW, vec3(0.0, 1.0, 0.0)), N = unit(vN, V); if (!gl_FrontFacing) N = -N;
-  float depth = max(-vW.y, 0.0), nv = clamp(dot(N, V), 0.0, 1.0), sun = smoothstep(-0.20, 0.95, dot(N, uSun));
+  float depth = max(-vW.y, 0.0), nv = clamp(dot(N, V), 0.0, 1.0), a = dot(vCol, vec3(0.30, 0.55, 0.15));
+  float warm = smoothstep(0.05, 0.40, vCol.r - vCol.b);                    // 따뜻한 색은 물빛에 덜 먹혀야 탁해지지 않는다
   vec2 q = vW.xz - uSun.xz / uSun.y * vW.y, q0 = vBody.xz - uSun.xz / uSun.y * vBody.y;
   float far = smoothstep(14.0, 50.0, distance(uEye, vW) / vBody.w);        // 몸길이에 비해 아주 멀면 잔무늬를 지워 자글거리지 않게 한다
   float shaft = min(textureLod(tLight, q0 / uTile, 1.0).r, 2.2);           // 지금 빛줄기 안에 있는지 (몸 전체가 함께 천천히 밝아진다)
   // 어른거리는 빛은 몸을 따라다닌다. 바다에 고정하면 헤엄칠 때마다 몸 위를 빠르게 훑고 지나간다
   float net = textureLod(tLight, (q - q0) / vBody.w * 0.30 + q0 / uTile * 0.05 + uTime * vec2(0.0022, 0.0015), 0.0).g;
-  float l = (N.y * 0.5 + 0.5) * 0.60 + sun * 0.34 + 0.08;
-  l = l * mix(0.62, 1.0, smoothstep(0.0, 0.85, vUp)) * (0.90 + 0.11 * shaft);
+  float pale = smoothstep(0.02, 0.22, a);                                  // 검은 몸에서는 경계색이 선처럼 튀지 않게 줄인다
+  vec3 self = pow(max(vCol, vec3(0.002)), vec3(1.7)) * vec3(1.0, 0.42, 0.55); // 따뜻한 색 생물의 경계는 제 색이 붉게 짙어진다
+
+  // 물속
+  float s = dot(N, normalize(uSun + vec3(0.0, 0.30, 0.0))) + vThin * 0.30; vec2 k = cel(s, 0.10); // 얇은 지느러미는 빛이 비쳐 밝다
+  float l = mix(0.33 + 0.08 * warm + 0.08 * N.y, 0.80 + 0.10 * s, k.x) * (0.90 + 0.11 * shaft);
   l = clamp(l * mix(1.12, 0.70, smoothstep(1.0, 18.0, depth)), 0.0, 1.0);  // 깊을수록 색이 보라 쪽으로 내려간다
-  l = mix(l, min(1.0, l + 0.10 + 0.08 * shaft), vThin);                    // 얇은 지느러미는 끝으로 갈수록 빛이 비쳐 밝다
-  vec3 w = wheel(l); float g = dot(w, vec3(0.25, 0.60, 0.15)), a = dot(vCol, vec3(0.30, 0.55, 0.15));
-  float warm = smoothstep(0.05, 0.40, vCol.r - vCol.b);                    // 따뜻한 색은 물빛에 덜 먹혀야 탁해지지 않는다
-  vec3 ember = mix(vec3(0.34, 0.17, 0.30), vec3(0.88, 0.92, 0.76), smoothstep(0.10, 0.68, l));
+  vec3 w = wheel(l); float g = dot(w, vec3(0.25, 0.60, 0.15));
+  vec3 ember = mix(vec3(0.60, 0.30, 0.30), vec3(0.88, 0.92, 0.76), smoothstep(0.10, 0.68, l));
   vec3 c = vCol * mix(mix(vec3(g), w, 0.76), ember, warm * 0.88) + w * (a * 0.20 + 0.050) * (1.0 - 0.45 * warm);          // 단색에 물빛을 곱하고 덧입힌다. 검정도 물빛에 뜬다
   c = mix(c, w * (a * 1.05 + 0.06), 0.17 - 0.03 * warm);                                 // 물속에서는 어떤 색도 물빛 쪽으로 조금 가라앉는다
-  c += (vCol * 0.55 + 0.03) * vec3(0.62, 1.0, 0.96) * clamp(net - 0.95, -0.30, 1.0) * sun * smoothstep(0.20, 0.85, vUp) * 0.75 * (1.0 - far) * exp(-depth * 0.030);
-  vec3 R = reflect(-V, N), env = around(R, depth);
-  c = mix(c, env * (0.55 + 0.9 * a), uSilver * smoothstep(0.10, 0.45, a) * (0.35 + 0.65 * smoothstep(0.75, 0.2, abs(N.y))));
-  c += uSilver * vec3(0.70, 1.0, 1.0) * pow(max(dot(R, uSun), 0.0), 5.0) * 0.45 * (1.0 - 0.75 * far); // 은빛 몸이 해를 받아 번쩍인다
-  c += env * (0.025 + 0.34 * pow(1.0 - nv, 4.0) * (1.0 - 0.8 * vThin));                          // 젖은 표면의 반사
-  c = mix(c, around(-V, depth) * 0.9, 0.55 * pow(1.0 - nv, 2.6) * (1.0 - 0.8 * vThin));          // 가장자리는 뒤쪽 물에 녹아든다
-  // 물 밖: 햇볕과 하늘빛을 받고, 젖은 몸이 번들거린다
+  c *= 1.0 + 0.16 * uSilver * k.x * smoothstep(0.10, 0.45, a);                            // 은빛 몸은 광택 대신 조금 더 밝다
+  c = seam(c, mix(vec3(0.62, 0.30, 0.95), self, warm), k.y * (0.36 + 0.15 * pale));
+  c += (vCol * 0.55 + 0.03) * vec3(0.62, 1.0, 0.96) * clamp(net - 0.95, -0.30, 1.0) * k.x * 0.45 * (1.0 - far) * exp(-depth * 0.030);
+  c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(-V, uSun)), depth, min(-V.y, 0.55), 70.0) * 0.9, 0.40 * pow(1.0 - nv, 2.6) * (1.0 - 0.8 * vThin)); // 가장자리는 뒤쪽 물에 녹아든다
+  // 물 밖
   float dry = smoothstep(-0.10, 0.12, vW.y);
   if (dry > 0.0) {
-    vec3 S = airSun(), W = reflect(-V, N); float sunny = smoothstep(-0.22, 0.92, dot(N, S)), high = N.y * 0.5 + 0.5;
-    vec3 o = (vCol + 0.016) * (mix(vec3(0.10, 0.19, 0.24), vec3(0.23, 0.30, 0.44), high) + vec3(0.86, 0.79, 0.67) * sunny);
-    o = mix(o, W.y > 0.0 ? airSky(W) : mix(vec3(0.04, 0.14, 0.19), airSky(vec3(W.x, 0.0, W.z)), exp(W.y * 5.0)), 0.035 + 0.50 * pow(1.0 - nv, 4.0));
-    o += vec3(1.0, 0.95, 0.85) * (pow(max(dot(W, S), 0.0), 90.0) * 0.9 + pow(max(dot(W, S), 0.0), 14.0) * 0.10);
-    c = mix(c, o, dry);
+    float t = dot(N, airSun()) + vThin * 0.15; vec2 m = cel(t, 0.08);
+    vec3 o = (vCol + vec3(0.022, 0.026, 0.034)) * mix(mix(vec3(0.17, 0.25, 0.35), vec3(0.25, 0.31, 0.47), N.y * 0.5 + 0.5), vec3(1.00, 0.98, 0.94) * (1.0 - 0.27 * smoothstep(0.05, 0.60, a)) + 0.08 * t, m.x); // 흰 배가 하얗게 날아가지 않게 한다
+    c = mix(c, seam(o, mix(mix(vec3(0.50, 0.40, 0.85), vec3(0.95, 0.44, 0.46), pale), self, warm), m.y * (0.34 + 0.12 * pale)), dry);
   }
   if (broken(c)) c = vCol * 0.2;
   gl_FragColor = vec4(min(c, vec3(6.0)), 1.0);
