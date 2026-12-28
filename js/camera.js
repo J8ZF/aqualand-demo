@@ -21,7 +21,7 @@ function fit(p, az, el, n, r) {
 
 export class View {
   constructor(camera, onchange) {
-    Object.assign(this, { camera, onchange, mode: 'orbit', target: V(), goal: V(), position: V(), keys: new Set(), stick: { x: 0, z: 0, y: 0 }, interest: null, distance: 30, freeSpeed: 3 });
+    Object.assign(this, { camera, onchange, mode: 'orbit', target: V(), goal: V(), position: V(), keys: new Set(), stick: { x: 0, z: 0, y: 0 }, interest: null, distance: 30, freeSpeed: 3, focus: 12, nearest: 12, clear: 0 });
   }
   start(life) { this.life = life; this.frame(true); }
   resize(t, e) {
@@ -33,12 +33,12 @@ export class View {
   // 전체 보기. 손대기 전에는 이 구도로 시작한다
   frame(now = false) {
     this.user = false; this.mode = 'orbit'; this.interest = null;
-    const c = this.camera, l = Math.tan((c.fov * Math.PI) / 360), tall = c.aspect <= 0.845, R = tall ? 3.6 : 7.4, H = tall ? 5.4 : 4.0, p = [];
+    const c = this.camera, l = Math.tan((c.fov * Math.PI) / 360), tall = c.aspect <= 0.845, R = tall ? 2.9 : 5.0, H = tall ? 4.6 : 3.2, p = [];
     for (let i = 0; i < 12; i++) p.push(Math.cos(i * 0.5236) * R, 0, Math.sin(i * 0.5236) * R);
     p.push(0, H, 0, 0, -H, 0);
     const e = fit(p, tall ? 2.55 : 2.25, tall ? -0.40 : -0.46, c.aspect * l * 0.897, l * 0.846);
     this.az = e.az; this.el = e.el; this.range = this.overview = e.range;
-    this.goal.set(e.x, e.y - (tall ? 9.3 : 10.9), e.z);
+    this.goal.set(e.x, e.y - (tall ? 8.6 : 8.9), e.z);
     if (now) { this.ang = this.az; this.pitch = this.el; this.distance = this.range; this.target.copy(this.goal); }
     this.onchange();
   }
@@ -47,7 +47,7 @@ export class View {
     this.interest = t; this.mode = 'follow'; this.user = true;
     this.el = clamp(this.el, -0.2, 0.9);
     const n = Math.tan((this.camera.fov * Math.PI) / 360);
-    this.range = Math.max(0.45, (t.extent * 0.884) / (n * Math.min(1.22, this.camera.aspect + 0.23)));
+    this.range = clamp((t.extent * 0.884) / (n * Math.min(1.22, this.camera.aspect + 0.23)), 0.14, 21); // 9cm 물고기부터 14m 고래까지. 더 멀면 물에 가려진다
     this.goal.copy(t.pos);
     if (now) { this.target.copy(this.goal); this.distance = this.range; this.ang = this.az; this.pitch = this.el; }
     this.onchange();
@@ -71,8 +71,8 @@ export class View {
     if (t === 'free') { this.position.copy(this.camera.position); this.freeSpeed = this.pace(); }
     else if (this.mode === 'free') {
       this.camera.getWorldDirection(fwd);
-      const e = Math.min(this.distance, this.overview);
-      this.distance = this.range = clamp(e, 0.43, Math.max(this.overview * 2, 4.5));
+      const e = Math.min(Math.max(this.distance, this.nearest), this.overview); // 빈 물에 바짝 붙지 않게 가장 가까운 생물까지의 거리로 잡는다
+      this.distance = this.range = clamp(e, 0.14, Math.max(this.overview * 2, 4.5));
       this.target.copy(this.position).addScaledVector(fwd, this.distance);
       this.goal.copy(this.target);
     } else if (this.mode === 'follow') this.goal.copy(this.target);
@@ -106,7 +106,8 @@ export class View {
   pace() {
     let e = 1 / 0, big = 0;
     for (const r of this.life.all) { const d = Math.max(0, r.pos.distanceTo(this.position) - r.extent * 0.45); if (d < e) { e = d; big = r.extent; } }
-    return clamp(e * 0.55 + big * 0.32, 0.8, 9);
+    this.nearest = e + big * 0.45;
+    return clamp(e * 0.55 + big * 0.32, 0.12, 9);
   }
   inside(t) { t.x = clamp(t.x, -SIDE, SIDE); t.y = clamp(t.y, FLOOR, ROOF); t.z = clamp(t.z, -SIDE, SIDE); }
 
@@ -140,6 +141,10 @@ export class View {
     else s.position.copy(this.target).addScaledVector(dirv, this.distance);
     s.up.set(0, 1, 0);
     s.lookAt(this.target);
+    if (this.mode === 'orbit') { let e = 1 / 0; for (const r of this.life.all) e = Math.min(e, r.pos.distanceToSquared(s.position)); this.nearest = Math.sqrt(e); }
+    const sharp = this.mode === 'follow' ? this.distance : clamp(this.nearest, this.mode === 'orbit' ? Math.min(this.distance, 14) : 0.15, 14); // 초점 거리
+    this.clear = this.mode === 'follow' ? Math.max(0, this.distance - this.interest.extent * 0.66) * 0.5 : 0;
+    this.focus = lerp(this.focus, sharp, 1 - Math.exp(-t * 5));
     s.near = this.mode === 'free' ? 0.027 : Math.max(0.027, Math.min(1.91, this.distance * 0.00163));
     s.far = 300;
     s.updateProjectionMatrix();
