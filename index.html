@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>AQUALAND</title>
-<meta name="claude:search" content="AQUALAND 바닷속 데모. 혹등고래, 돌고래, 정어리 떼, 열대어가 헤엄치는 바다를 회전, 프리캠, 관전 카메라로 둘러본다.">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="claude:search" content="AQUALAND 바닷속 데모. 혹등고래, 돌고래, 정어리 떼, 열대어가 헤엄치는 바다를 회전, 프리캠, 관전 카메라로 둘러본다. 인벤토리 전시장에서 바다에 꺼낼 마릿수를 정한다.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no,interactive-widget=resizes-visual">
 <meta name="theme-color" content="#05334d">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","./js/ai/dolphin.js":"./js/ai/dolphin.js?12281533","./js/ai/move.js":"./js/ai/move.js?12281533","./js/ai/reef.js":"./js/ai/reef.js?12281533","./js/ai/sardine.js":"./js/ai/sardine.js?12281533","./js/ai/whale.js":"./js/ai/whale.js?12281533","./js/camera.js":"./js/camera.js?12281533","./js/creature.js":"./js/creature.js?12281533","./js/life.js":"./js/life.js?12281533","./js/main.js":"./js/main.js?12281533","./js/ocean.js":"./js/ocean.js?12281533","./js/splash.js":"./js/splash.js?12281533","./js/water.js":"./js/water.js?12281533"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","./js/ai/dolphin.js":"./js/ai/dolphin.js?12281645","./js/ai/move.js":"./js/ai/move.js?12281645","./js/ai/reef.js":"./js/ai/reef.js?12281645","./js/ai/sardine.js":"./js/ai/sardine.js?12281645","./js/ai/whale.js":"./js/ai/whale.js?12281645","./js/camera.js":"./js/camera.js?12281645","./js/creature.js":"./js/creature.js?12281645","./js/hall.js":"./js/hall.js?12281645","./js/life.js":"./js/life.js?12281645","./js/main.js":"./js/main.js?12281645","./js/ocean.js":"./js/ocean.js?12281645","./js/splash.js":"./js/splash.js?12281645","./js/ui.js":"./js/ui.js?12281645","./js/water.js":"./js/water.js?12281645"}}</script>
 <style>
 :root{color-scheme:dark;--white:#f4f7fa;--accent:#ffbe28;--glass:#0a0e149c;--in:8px;--b:max(var(--in),env(safe-area-inset-bottom))}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -34,6 +34,50 @@ svg{display:block;pointer-events:none}
 #cameras button{width:46px;height:44px}
 #pilot{padding-right:70px}
 }
+#side{position:fixed;right:0;top:max(76px,15%);display:flex;align-items:flex-start;padding-right:env(safe-area-inset-right);transform:translateX(calc(100% - 30px - env(safe-area-inset-right)));transition:transform .38s cubic-bezier(.2,.8,.2,1)}
+#side.open{transform:none}
+#side,#card{--pane:#0a0e1470;--ink:var(--white);--soft:#f4f7fab0;--line:#ffffff1c;--key:#ffffff14;--on:var(--accent);color:var(--ink)}
+.white #side,.white #card{--pane:#ffffff8f;--ink:#1c2733;--soft:#1c2733a0;--line:#1c273318;--key:#1c27330f;--on:#1d6fb8}
+#grip{width:30px;height:64px;background:var(--pane);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+#grip svg{width:17px;height:17px;transition:transform .38s}
+#side.open #grip svg{transform:rotate(180deg)}
+#side nav{display:flex;flex-direction:column;width:156px;padding:6px 0;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#side nav button{height:54px;padding:0 18px;gap:14px;justify-content:flex-start;font-weight:500;letter-spacing:.04em;color:var(--soft)}
+#side nav .active{color:var(--on);box-shadow:inset 3px 0 var(--on)}
+#card{position:fixed;left:50%;bottom:calc(var(--b) + 4px);width:min(calc(100% - 16px),400px);transform:translateX(-50%);display:grid;grid-template-columns:48px 1fr 48px;align-items:center;background:var(--pane);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+#card header{text-align:center;padding:12px 0 11px;grid-column:2}
+#card>button{height:64px}
+#name{margin:0;font-size:18px;font-weight:500;letter-spacing:.1em;text-indent:.1em}
+#real{margin:1px 0 0;font-size:12px;font-weight:400;letter-spacing:.06em;color:var(--soft)}
+#real:empty{display:none}
+#take{grid-column:1/-1;border-top:1px solid var(--line);padding:12px 14px 14px;display:grid;gap:10px}
+.whole #take{display:none}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.row button{height:44px;min-width:52px;background:var(--key)}
+.row button:active{background:var(--line)}
+.row button:disabled{opacity:.3;cursor:default}
+.row label{display:flex;align-items:baseline;justify-content:center;gap:7px;flex:1;cursor:text}
+#many{font-family:inherit;font-size:30px;font-weight:300;line-height:1.1;color:var(--ink);background:none;border:0;border-bottom:1px solid var(--soft);border-radius:0;padding:0 0 2px;text-align:center;outline:0;max-width:5.6ch;font-variant-numeric:tabular-nums;user-select:text;-webkit-user-select:text}
+#many:focus{border-color:var(--on)}
+.row span{font-weight:400;color:var(--soft);white-space:nowrap}
+#own{font-variant-numeric:tabular-nums}
+#school button{padding:0 16px;font-weight:500}
+#unit{flex:1;text-align:center;font-size:12.5px}
+#shop{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:linear-gradient(#04182acc,#020a14e6);text-align:center}
+#shop h2{margin:0;font-size:26px;font-weight:300;letter-spacing:.34em;text-indent:.34em}
+#shop p{margin:0;font-weight:400;letter-spacing:.08em;color:#f4f7fa9c}
+#wait,#lost{position:fixed;left:0;right:0;top:44%;margin:0;text-align:center;font-weight:400;letter-spacing:.08em;color:var(--white);pointer-events:none}
+.white #wait,.white #lost{color:#1c2733a0}
+body.white{background:#f1f6fb}
+@media(orientation:landscape) and (max-height:610px){
+#side{top:8px}
+#side nav button{height:46px}
+#card{left:max(var(--in),env(safe-area-inset-left));transform:none;width:316px}
+#card header{padding:8px 0}
+#card>button{height:52px}
+#take{padding:9px 12px 11px;gap:7px}
+}
+@media(prefers-reduced-motion:reduce){#side,#grip svg{transition:none}}
 #load{position:absolute;inset:0;display:grid;place-items:center;background:#05334d;transition:opacity .7s;pointer-events:none}
 #load.done{opacity:0}
 #load div{width:140px;height:2px;background:#ffffff2e}
@@ -48,7 +92,20 @@ svg{display:block;pointer-events:none}
   <div id="trackbar" hidden></div>
   <nav id="cameras" aria-label="카메라"></nav>
 </div>
+<section id="shop" hidden><h2>상점</h2><p>준비 중입니다</p></section>
+<p id="wait" hidden>전시장을 여는 중</p>
+<p id="lost" hidden>전시장을 불러오지 못했습니다. 다시 눌러 주세요.</p>
+<section id="card" aria-label="전시물" hidden>
+  <button type="button" data-go="show:-1" data-icon="left" aria-label="이전 전시물"></button>
+  <header><h1 id="name"></h1><p id="real"></p></header>
+  <button type="button" data-go="show:1" data-icon="right" aria-label="다음 전시물"></button>
+  <div id="take">
+    <div class="row"><button type="button" data-go="step:-1" data-icon="minus" aria-label="한 마리 줄이기"></button><label><span>바다에</span><input id="many" type="text" inputmode="numeric" autocomplete="off" aria-label="바다에 꺼낼 마릿수"><span id="own"></span></label><button type="button" data-go="step:1" data-icon="plus" aria-label="한 마리 늘리기"></button></div>
+    <div class="row" id="school"><button type="button" data-go="step:-school">−무리</button><span id="unit"></span><button type="button" data-go="step:+school">+무리</button></div>
+  </div>
+</section>
+<aside id="side" hidden></aside>
 <div id="load"><div><i id="bar"></i></div><p id="fail" hidden>바다를 불러오지 못했습니다. 페이지를 새로 고쳐 주세요.</p></div>
-<script type="module" src="./js/main.js?12281533"></script>
+<script type="module" src="./js/main.js?12281645"></script>
 </body>
 </html>

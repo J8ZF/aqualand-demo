@@ -3,6 +3,8 @@ import { loadModels } from './creature.js';
 import { Water } from './water.js';
 import { Life, MODELS } from './life.js';
 import { View, bind } from './camera.js';
+import { Hall } from './hall.js';
+import { count, most, ui } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const ICON = { // Frontline과 같은 아이콘
@@ -21,7 +23,8 @@ async function start() {
   $('trackbar').innerHTML = button('cycle:-1', 'left', '이전 물고기') + button('cycle:1', 'right', '다음 물고기');
 
   const models = await loadModels(MODELS, (p) => { $('bar').style.transform = `scaleX(${p})`; });
-  const water = new Water(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(43, 1.7, 0.07, 300), life = new Life(models, scene, water.u, Math.min(innerWidth, innerHeight) < 600 ? 1300 : 2000);
+  const water = new Water(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(43, 1.7, 0.07, 300), life = new Life(models, scene, water.u, most), hall = new Hall(renderer);
+  let place = 'sea'; // sea 바다, hall 전시장, shop 상점(바다가 뒤에 비친다)
   water.snowScene.add(life.splash.mesh);
   const view = new View(camera, () => {
     for (const b of $('cameras').children) { const on = b.dataset.act === `camera:${view.mode}`; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); }
@@ -34,10 +37,11 @@ async function start() {
     const w = innerWidth, h = innerHeight;
     renderer.setPixelRatio(ratio);
     renderer.setSize(w, h, false);
-    water.resize(Math.floor(w * ratio), Math.floor(h * ratio));
+    if (place === 'hall') hall.resize(w, h, ratio); else water.resize(Math.floor(w * ratio), Math.floor(h * ratio));
     view.resize(w, h);
   };
   const step = (dt) => {
+    if (place === 'hall') { if (hall.update(dt)) hall.render(); return; }
     time += dt;
     life.update(dt);
     view.update(dt);
@@ -47,14 +51,34 @@ async function start() {
   size();
   view.start(life);
   view.update(0.01);
-  life.settle(camera);
+  life.settle(camera, count);
   bind(view, canvas, $('pilot'));
+  // 보는 곳을 바꾼다. 안 보는 쪽은 멈추고 그림판도 비워 둔다
+  const go = async (to) => {
+    const was = place;
+    place = to;
+    view.sleep(to !== 'sea');
+    $('lower').hidden = to !== 'sea';
+    if (to === 'hall') water.resize(4, 4); else if (was === 'hall') hall.resize(4, 4, 1);
+    if (was === 'hall' || to === 'hall') size();
+    if (to === 'sea') { // 새로 꺼낸 물고기는 화면 안쪽 먼 곳에서 헤엄쳐 온다
+      const f = camera.getWorldDirection(new THREE.Vector3()), q = Math.atan2(f.z, f.x) + 0.35;
+      life.set(count, new THREE.Vector3(Math.cos(q) * 14, -8, Math.sin(q) * 14));
+      if (view.interest && !life.all.includes(view.interest)) { view.interest = null; view.frame(); }
+    }
+    if (to === 'hall' && !hall.loaded) {
+      $('wait').hidden = false;
+      try { await hall.load(); $('lost').hidden = true; } catch (e) { console.error(e); $('lost').hidden = false; }
+      $('wait').hidden = true;
+    }
+  };
+  const menu = ui(canvas, hall, go);
   addEventListener('resize', size);
-  window.aqualand = { view, life, water, renderer, step, size, setRatio: (r) => { ratio = r; size(); } };
+  window.aqualand = { view, life, water, hall, menu, count, renderer, step, size, setRatio: (r) => { ratio = r; size(); } };
 
   step(1 / 60);
   $('load').classList.add('done');
-  $('lower').hidden = false;
+  $('lower').hidden = $('side').hidden = false;
   const loop = (now) => {
     requestAnimationFrame(loop);
     const ms = Math.min(now - last, 100);

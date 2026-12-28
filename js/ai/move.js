@@ -53,7 +53,21 @@ export function shy(p, threats, reach, out) {
   return near;
 }
 
-// 작은 물고기 여러 마리를 한 번에 그린다. 위치와 자세만 넘기면 헤엄 모양은 셰이더가 만든다
+// n마리를 most마리 이하의 무리로 고르게 나눈다. 외톨이가 남지 않는다
+export const share = (n, most) => { const k = Math.ceil(n / most); return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0)); };
+// 무리마다 넘치는 식구를 빼서 모자란 무리로 보낸다. fresh(무리)는 새 식구, open(번호)은 새 무리를 만든다
+export function regroup(groups, n, most, open, fresh) {
+  const sizes = share(n, most), spare = [];
+  groups.sort((a, b) => b.list.length - a.list.length);
+  while (groups.length > sizes.length) spare.push(...groups.pop().list);
+  groups.forEach((g, i) => spare.push(...g.list.splice(sizes[i])));
+  sizes.forEach((size, i) => {
+    const g = groups[i] || (groups[i] = open(i));
+    while (g.list.length < size) g.list.push(spare.shift() || fresh(g, g.list.length));
+  });
+}
+
+// 작은 물고기 여러 마리를 한 번에 그린다. n은 가장 많을 때의 수. 위치와 자세만 넘기면 헤엄 모양은 셰이더가 만든다
 export function flock(geometry, material, n, scene) {
   const g = new THREE.InstancedBufferGeometry(), at = (k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * k), k).setUsage(THREE.DynamicDrawUsage); return a; };
   g.setIndex(geometry.index);
@@ -65,6 +79,8 @@ export function flock(geometry, material, n, scene) {
   mesh.frustumCulled = false;
   scene.add(mesh);
   return { pos: pos.array, rot: rot.array, swim: swim.array, show(list, n) {
+      g.instanceCount = list.length;
+      mesh.visible = list.length > 0;
       const P = this.pos, R = this.rot, S = this.swim;
       list.forEach((a, i) => {
         const v = between(a, n), j = i * 4, k = i * 3;

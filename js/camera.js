@@ -172,9 +172,10 @@ export function bind(view, canvas, pilot) {
     if (o && view.interest !== o) view.track(o);
   };
 
-  $('contextmenu', (o) => o.preventDefault());
+  view.sleep = (on) => { view.asleep = on; stop(); }; // 바다가 아닌 화면에서는 조작을 받지 않는다
+  $('contextmenu', (o) => { if (!o.target.matches?.('input')) o.preventDefault(); });
   $('pointerdown', (o) => {
-    if (pointers.size > 1) return;
+    if (view.asleep || pointers.size > 1) return;
     canvas.setPointerCapture(o.pointerId);
     pointers.set(o.pointerId, { x: o.clientX, y: o.clientY, ox: o.clientX, oy: o.clientY, time: performance.now(), moved: o.button > 0, tap: o.button === 0 && !o.shiftKey });
     if (pointers.size > 1) for (const f of pointers.values()) f.moved = true;
@@ -199,7 +200,7 @@ export function bind(view, canvas, pilot) {
     if (o.type === 'pointerup' && l && !l.moved && l.tap && performance.now() - l.time < 610) pick(o.clientX, o.clientY);
     pointers.delete(o.pointerId);
   }, canvas);
-  canvas.addEventListener('wheel', (o) => { o.preventDefault(); view.zoom(Math.exp(clamp(o.deltaY * 0.00115, -0.68, 0.68))); }, { passive: false });
+  canvas.addEventListener('wheel', (o) => { if (view.asleep) return; o.preventDefault(); view.zoom(Math.exp(clamp(o.deltaY * 0.00115, -0.68, 0.68))); }, { passive: false });
 
   const move = (o) => {
     if (pad !== o.pointerId) return;
@@ -222,6 +223,7 @@ export function bind(view, canvas, pilot) {
   $('click', (o) => { const l = o.target.closest?.('button[data-act]'); if (l) { act(l.dataset.act); if (o.detail !== 0) l.blur(); } });
 
   $('keydown', (o) => {
+    if (view.asleep) return;
     if (o.code === 'Escape') { if (view.mode !== 'orbit') view.switch('orbit'); return; }
     if (o.repeat || o.ctrlKey || o.metaKey || o.altKey) return;
     view.keys.add(o.code);

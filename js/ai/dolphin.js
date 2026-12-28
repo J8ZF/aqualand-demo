@@ -1,33 +1,49 @@
-// 낫돌고래 네 마리 (2~2.3m). 대형을 지어 빠르게 가로지르고, 정어리 떼를 몰고, 함께 올라가 숨을 쉬고, 몸을 굴리며 놀고, 가끔 차례로 물 위로 뛰어오른다.
+// 낫돌고래 (1.8~2.3m). 여섯 마리까지 한 무리가 되고, 더 많으면 무리를 나눈다. 새로 온 녀석은 멀리서 달려와 대형에 낀다.
+// 대형을 지어 빠르게 가로지르고, 정어리 떼를 몰고, 함께 올라가 숨을 쉬고, 몸을 굴리며 놀고, 가끔 차례로 물 위로 뛰어오른다.
 import { rigged, skinMaterial, Swimmer } from '../creature.js';
-import { PI, V, advance, between, body, clamp, cos, ease, hypot, max, min, record, rnd, shy, sin, steer } from './move.js';
+import { PI, V, advance, between, body, clamp, cos, ease, hypot, max, min, record, regroup, rnd, shy, sin, steer } from './move.js';
 
-const LENS = [2.3, 2.15, 2.05, 1.8], FORM = [[0, 0, 0], [1.5, 0.35, 1.3], [1.9, -0.45, -1.35], [3.1, 0.15, 0.4]]; // 뒤로, 위로, 옆으로 떨어진 거리
+const LENS = [2.3, 2.15, 2.05, 1.8, 2.2, 1.95], FORM = [[0, 0, 0], [1.5, 0.35, 1.3], [1.9, -0.45, -1.35], [3.1, 0.15, 0.4], [3.4, 0.55, 2.5], [3.8, -0.30, -2.4]]; // 뒤로, 위로, 옆으로 떨어진 거리
 
-export class Pod {
-  constructor(models, scene, uniforms) {
-    const skin = skinMaterial(uniforms, { half: 0.12 });
-    this.list = LENS.map((len, i) => {
-      const a = Object.assign(body(len, -7 + i * 1.6, -6.5, 5 - i, 0.4), { v: 2.2, spin: 0, spinLeft: 0, stroke: true, beat: rnd(1, 3), effort: 1, up: false, jumps: 0, wait: 0, stage: 'down', vel: V() });
-      a.mesh = rigged(models.WhiteSidedDolphin, skin, len / 1.074);
+export class Dolphins {
+  constructor(models, scene, uniforms) { Object.assign(this, { groups: [], list: [], scene, model: models.WhiteSidedDolphin, skin: skinMaterial(uniforms, { half: 0.12 }) }); }
+  set(n, from) {
+    const before = this.list;
+    regroup(this.groups, n, 6, (k) => new Pod(k, from), (g, i) => {
+      const at = from ? V(from.x * 2.2 + rnd(-3, 3), min(-3, from.y + rnd(-2, 2)), from.z * 2.2 + rnd(-3, 3)) : V(g.lead.pos.x - 1 + i * 1.6, g.lead.pos.y, g.lead.pos.z - i), len = LENS[i % 6];
+      const a = Object.assign(body(len, at.x, at.y, at.z, from ? Math.atan2(-from.z, from.x) + Math.PI : 0.4), { v: 2.2, spin: 0, spinLeft: 0, stroke: true, beat: rnd(1, 3), effort: 1, up: false, jumps: 0, wait: 0, stage: 'down', vel: V() });
+      a.mesh = rigged(this.model, this.skin, len / 1.074);
       a.swimmer = new Swimmer(a.mesh, 'dolphin');
       a.ball = { x: 0, y: 0, z: 0, r: 0.35 };
-      scene.add(a.mesh);
+      this.scene.add(a.mesh);
+      for (let q = 0; q < 3; q++) record(a, 0);
       return a;
     });
-    this.lead = Object.assign(body(2, -6, -6.5, 5, 0.4), { v: 2.4 });    // 대형이 따라가는 길잡이. 화면에는 없다
-    Object.assign(this, { mood: 'travel', clock: 9, air: 40, leapIn: 8, goal: V(5, -7, -4), turnTo: 0, dash: -1, dashClock: 3, tmp: V(), want: V() });
+    this.list = this.groups.flatMap((g) => g.list);
+    this.balls = this.list.map((a) => a.ball);
+    for (const a of before) if (!this.list.includes(a)) { this.scene.remove(a.mesh); a.mesh.skeleton.dispose(); }
+  }
+  step(dt, t, world) { for (const g of this.groups) g.step(dt, t + g.k * 4.19, world, this.list); }
+  show(n, dt) { for (const g of this.groups) g.show(n, dt); }
+}
+
+class Pod {
+  constructor(k, from) {
+    const s = k % 2 ? -1 : 1, y = -6.5 - (k % 3) * 1.6;
+    this.k = k; this.list = [];
+    this.lead = Object.assign(body(2, -6 * s, y, 5 * s, k % 2 ? 0.4 + PI : 0.4), { v: 2.4 });    // 대형이 따라가는 길잡이. 화면에는 없다
+    Object.assign(this, { mood: 'travel', clock: 9 + k * 5, air: 40 + k * 9, leapIn: (from ? 26 : 8) + k * 17, goal: V(5 * s, y - 0.5, -4 * s), turnTo: k * 2.4, dash: -1, dashClock: 3, tmp: V(), want: V() });
   }
   next(world) {
     const roll = Math.random();
-    if (this.mood === 'leap') { const c = this.tmp.set(0, 0, 0); for (const a of this.list) c.addScaledVector(a.pos, 0.25); this.lead.pos.copy(c).setY(min(c.y, -2)); this.lead.yaw = this.list[0].yaw; }
+    if (this.mood === 'leap') { const c = this.tmp.set(0, 0, 0); for (const a of this.list) c.addScaledVector(a.pos, 1 / this.list.length); this.lead.pos.copy(c).setY(min(c.y, -2)); this.lead.yaw = this.list[0].yaw; }
     if (this.leapIn < 0) { this.mood = 'leap'; this.clock = 1; { const { pos, yaw } = this.list[0]; this.way = -pos.z * cos(yaw) - pos.x * sin(yaw) > 0 ? 1 : -1; } this.leapIn = rnd(30, 42); this.air = 38; this.list.forEach((a, i) => { a.jumps = i === 3 ? 2 : 3; a.wait = i * 0.55; a.stage = 'down'; a.flip = Math.random() < 0.3; }); }
     else if (this.air < 0) { this.mood = 'breathe'; this.clock = 11; for (const a of this.list) a.up = false; }
-    else if (roll < 0.42 && this.mood !== 'hunt') { this.mood = 'hunt'; this.clock = rnd(12, 18); this.dash = -1; this.dashClock = 2.5; }
+    else if (roll < 0.42 && this.mood !== 'hunt' && world.shoal.n > 150) { this.mood = 'hunt'; this.clock = rnd(12, 18); this.dash = -1; this.dashClock = 2.5; }
     else if (roll < 0.6) { this.mood = 'play'; this.clock = 7; for (const a of this.list) if (Math.random() < 0.6) a.spinLeft = 2 * PI * (Math.random() < 0.5 ? -1 : 1); }
     else { this.mood = 'travel'; this.clock = rnd(10, 16); }
   }
-  step(dt, t, world) {
+  step(dt, t, world, all) {
     this.clock -= dt;
     this.air -= dt; this.leapIn -= dt;
     if (this.mood === 'leap') this.clock = this.list.some((a) => a.jumps || a.stage === 'air') ? 1 : -1; // 모두 뛰고 나면 끝
@@ -45,7 +61,7 @@ export class Pod {
     L.v += ((this.mood === 'hunt' ? 3.1 : 2.4) - L.v) * ease(dt, 0.8);
     advance(L, dt);
     // 한 마리씩 떼를 뚫고 지나간다
-    if (this.mood === 'hunt') { this.dashClock -= dt; if (this.dashClock < 0) { this.dash = (this.dash + 1) % 4; this.dashClock = 3.4; } } else this.dash = -1;
+    if (this.mood === 'hunt') { this.dashClock -= dt; if (this.dashClock < 0) { this.dash = (this.dash + 1) % this.list.length; this.dashClock = 3.4; } } else this.dash = -1;
 
     const fx = -cos(L.yaw), fz = sin(L.yaw), w = this.want, p = this.tmp;
     this.list.forEach((a, i) => {
@@ -66,12 +82,12 @@ export class Pod {
       const far = w.length() + 1e-3;
       w.multiplyScalar(1 / far);
       p.set(0, 0, 0);
-      shy(a.pos, world.whale.balls, 3.2, p);
-      for (const b of this.list) if (b !== a) { const e = a.pos.distanceTo(b.pos) + 1e-3; if (e < 1.3) { p.x += ((a.pos.x - b.pos.x) / e) * (1.3 - e); p.y += ((a.pos.y - b.pos.y) / e) * (1.3 - e); p.z += ((a.pos.z - b.pos.z) / e) * (1.3 - e); } }
+      shy(a.pos, world.whales.balls, 3.2, p);
+      for (const b of all) if (b !== a) { const e = a.pos.distanceTo(b.pos) + 1e-3; if (e < 1.3) { p.x += ((a.pos.x - b.pos.x) / e) * (1.3 - e); p.y += ((a.pos.y - b.pos.y) / e) * (1.3 - e); p.z += ((a.pos.z - b.pos.z) / e) * (1.3 - e); } }
       if (a.pos.y > -0.3) p.y -= 1.2;
       steer(a, w.x + p.x * 1.7, w.y + p.y * 1.7, w.z + p.z * 1.7, 1.25, tilt, 2.0, dt);
       // 대형에서 처지면 힘껏, 앞서면 힘을 빼고 미끄러진다
-      const facing = max(0, -cos(a.yaw) * w.x + sin(a.yaw) * w.z), aim = clamp(L.v * (0.62 + 0.18 * far * facing), 1.1, 4.0) * hurry;
+      const facing = max(0, -cos(a.yaw) * w.x + sin(a.yaw) * w.z), aim = clamp(L.v * (0.62 + 0.18 * far * facing), 1.1, far > 9 ? 6 : 4) * hurry; // 멀리서 온 녀석은 더 힘껏
       a.beat -= dt;
       if (a.beat < 0) { a.stroke = !a.stroke; a.beat = a.stroke ? rnd(1.6, 3.6) : rnd(0.7, 1.7); }
       const push = aim > a.v + 0.35 || hurry > 1 ? 1 : a.stroke && aim > a.v - 0.5 ? 0.62 : 0.04;
