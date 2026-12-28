@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 const clamp = (i, t, e) => (i < t ? t : i > e ? e : i), lerp = (i, t, e) => i + (t - i) * e, TAU = Math.PI * 2;
 const wrap = (i) => ((i = (i + Math.PI) % TAU), (i < 0 ? i + TAU : i) - Math.PI);
+const FEEL = 0.8; // 끌어서 돌리는 감도. 1이면 Frontline 원본과 같다 (사용자 요청으로 20% 둔하게)
 const ROOF = 40, FLOOR = -60, SIDE = 60, MOST = 60, V = () => new THREE.Vector3();
 const dirv = V(), fwd = V(), lag = V();
 
@@ -80,7 +81,7 @@ export class View {
   }
   orbit(t, e, touch) {
     const n = !touch && this.mode === 'free' ? 0.0046 : (touch ? 4.97 : 3.31) / Math.max(337, Math.min(this.width, this.height));
-    this.turn(t * n, e * n);
+    this.turn(t * n * FEEL, e * n * FEEL);
   }
   turn(t, e) {
     this.user = true;
