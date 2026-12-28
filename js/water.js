@@ -79,16 +79,17 @@ export class Water {
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
         vec3 dir = normalize((uWorld * vec4(r, 0.0)).xyz);
         float z = texture2D(tDepth, vUv).r, len = z >= 1.0 ? 70.0 : uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s;
-        if (dir.y > 0.0) len = min(len, -uEye.y / dir.y);
+        if (dir.y > 0.0) len = min(len, -EYE.y / dir.y);
         len = min(len, 70.0);
         vec2 g = mod(floor(gl_FragCoord.xy), 4.0); float n = (mod(g.x * 5.0 + g.y * 10.0 + floor(g.x * 0.5) * 3.0 + floor(g.y * 0.5) * 7.0, 16.0) + 0.5) / 16.0;
         vec3 sum = vec3(0.0); float prev = 0.0;
         for (int i = 0; i < 18; i++) {
           float f = (float(i) + 1.0) / 18.0, t1 = len * f * f, t = mix(prev, t1, n), dt = t1 - prev; prev = t1;
-          vec3 p = uEye + dir * t;
+          vec3 p = EYE + dir * t;
           sum += exp(-EXT * t + DOWN * p.y) * lit(p) * dt;
         }
-        gl_FragColor = vec4(sum * SUNLIGHT * phase(dot(dir, uSun)), len);
+        sum *= SUNLIGHT * phase(dot(dir, uSun));
+        gl_FragColor = vec4(broken(sum) ? vec3(0.0) : sum, len);
       }`);
 
     // 합성: 물체 색 x 물을 지나온 비율 + 물빛 + 빛줄기. 물체가 없으면 수면이나 먼바다. 알파에는 초점이 흐려지는 크기를 담는다
@@ -97,11 +98,11 @@ export class Water {
       vec3 sky(vec3 d){
         vec3 s = vec3(uSun.x * 1.333, 0.0, uSun.z * 1.333); s.y = sqrt(max(0.0, 1.0 - dot(s, s)));
         float c = max(dot(d, s), 0.0);
-        return mix(vec3(0.95, 1.05, 1.10), vec3(0.22, 0.42, 0.72), pow(max(d.y, 0.0), 0.45)) * 1.5 + vec3(1.0, 0.95, 0.86) * (pow(c, 6.0) * 1.1 + pow(c, 60.0) * 7.0 + pow(c, 1100.0) * 120.0);
+        return mix(vec3(1.05, 1.08, 1.04), vec3(0.34, 0.54, 0.68), pow(max(d.y, 0.0), 0.45)) * 1.5 + vec3(1.0, 0.95, 0.86) * (pow(c, 6.0) * 1.1 + pow(c, 60.0) * 7.0 + pow(c, 1100.0) * 120.0);
       }
       // 아래에서 본 수면. 물결마다 하늘이 보이는 곳과 물속이 비치는 곳이 갈린다 (전반사)
       vec3 surface(vec3 dir, float t){
-        vec2 p = uEye.xz + dir.xz * t; float far = exp(-t * 0.045);
+        vec2 p = EYE.xz + dir.xz * t; float far = exp(-t * 0.045);
         vec4 w1 = texture2D(tWave, p / uTile), w2 = texture2D(tWave, mat2(0.6, 0.8, -0.8, 0.6) * p / 4.7 + 0.37), w3 = texture2D(tWave, mat2(-0.28, 0.96, -0.96, -0.28) * p / 1.45 + 0.71);
         vec2 g = (w1.rg + mat2(0.6, -0.8, 0.8, 0.6) * w2.rg * 0.50 + mat2(-0.28, -0.96, 0.96, -0.28) * w3.rg * 0.20) * far;
         vec3 N = normalize(vec3(g.x, 1.0, g.y)), R = reflect(dir, -N); R.y = -abs(R.y) - 0.02;
@@ -120,22 +121,23 @@ export class Water {
       void main(){
         vec4 v = uInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 r = v.xyz / -v.z; float s = length(r);
         vec3 dir = normalize((uWorld * vec4(r, 0.0)).xyz);
-        vec4 px = texture2D(tColor, vUv); float up = dir.y > 0.0004 ? -uEye.y / dir.y : 1e5, z = texture2D(tDepth, vUv).r;
+        vec4 px = texture2D(tColor, vUv); float up = dir.y > 0.0004 ? -EYE.y / dir.y : 1e5, z = texture2D(tDepth, vUv).r;
         vec4 res = vec4(0.0);
         if (px.a < 0.996) { // 물 또는 수면
           float len = min(up, 400.0); vec3 c = up < 160.0 ? surface(dir, up) : vec3(0.0);
-          c = c * exp(-EXT * len) + glow(SKYLIGHT, -uEye.y, dir.y, len) + beamAt(min(len, 70.0));
+          c = c * exp(-EXT * len) + glow(SKYLIGHT, -EYE.y, dir.y, len) + beamAt(min(len, 70.0));
           res = vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.006));
         }
         if (px.a > 0.004) { // 생물. 윤곽에서는 뒤의 물과 덮인 만큼만 섞어 계단이 지지 않게 한다
           if (px.a < 0.996) z = min(z, min(min(texture2D(tDepth, vUv + vec2(uPx.x, 0.0)).r, texture2D(tDepth, vUv - vec2(uPx.x, 0.0)).r), min(texture2D(tDepth, vUv + vec2(0.0, uPx.y)).r, texture2D(tDepth, vUv - vec2(0.0, uPx.y)).r)));
           float len = min(uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) * s, 400.0);
-          vec3 c = px.rgb / px.a * exp(-EXT * len) + glow(SKYLIGHT, -uEye.y, dir.y, len) + beamAt(min(len, 70.0));
+          vec3 c = px.rgb / px.a * exp(-EXT * len) + glow(SKYLIGHT, -EYE.y, dir.y, len) + beamAt(min(len, 70.0));
           // 가까이서 볼 때도 깊이가 느껴지게, 초점보다 뒤에 있는 것은 물색으로 물러난다
-          c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), -uEye.y, dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
+          c = mix(c, glow(SKYLIGHT + SUNLIGHT * phase(dot(dir, uSun)), -EYE.y, dir.y, 60.0), 0.80 * (1.0 - exp(-0.17 * max(0.0, len / uFocus - 1.2))));
           res = mix(res, vec4(c, min(max(0.0, abs(1.0 / len - 1.0 / uFocus) - 0.42 / uFocus) * 0.0034, 0.010)), px.a);
         }
-        res.a *= uSoft / uPx.y;
+        if (broken(res.rgb)) res = vec4(glow(SKYLIGHT + SUNLIGHT * 0.5, -EYE.y, dir.y, 60.0), 0.0);
+        res = vec4(min(res.rgb, vec3(12.0)), clamp(res.a * uSoft / uPx.y, 0.0, 64.0));
         gl_FragColor = res;
       }`);
 
@@ -162,8 +164,9 @@ export class Water {
         vec3 b = soft(3.0) * 0.30 + soft(4.5) * 0.35 + soft(6.0) * 0.35;
         c += max(b - 0.30, 0.0) * 0.30; c = mix(c, b, 0.06);
         float y = dot(c, vec3(0.25, 0.60, 0.15));
-        c = mix(c, c * vec3(0.96, 0.94, 1.10) + vec3(0.004, 0.001, 0.010), smoothstep(0.30, 0.0, y)); // 어두운 곳은 보랏빛으로
-        c = tone(c * 1.10);
+        c = mix(vec3(y), c, 0.90);
+        c *= mix(0.80, 1.16, smoothstep(0.02, 0.42, y));                        // 어두운 곳은 깊게, 밝은 곳은 환하게
+        c = tone(c * 1.15);
         vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.34;
         c = mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(0.41666)) - 0.055, step(0.0031308, c));
         c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; // 띠가 지지 않을 만큼만
@@ -192,7 +195,7 @@ export class Water {
       fragmentShader: `varying float vA, vZ; uniform sampler2D tDepth; uniform vec2 uClip, uPx;
         void main(){
           float z = texture2D(tDepth, gl_FragCoord.xy * uPx).r; if (uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x)) < vZ) discard;
-          float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.60, 0.92, 1.0) * vA * pow(max(0.0, 1.0 - d), 1.6) * 1.7, 0.0);
+          float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.80, 0.96, 0.95) * vA * pow(max(0.0, 1.0 - d), 1.6) * 1.7, 0.0);
         }` }));
     m.frustumCulled = false;
     return m;

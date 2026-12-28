@@ -1,6 +1,6 @@
 // 낫돌고래 네 마리 (2~2.3m). 대형을 지어 빠르게 가로지르고, 정어리 떼를 몰고, 함께 올라가 숨을 쉬고, 몸을 굴리며 논다.
 import { rigged, skinMaterial, Swimmer } from '../creature.js';
-import { PI, V, advance, ahead, body, clamp, cos, ease, hypot, max, min, rnd, shy, sin, steer } from './move.js';
+import { PI, V, advance, between, body, clamp, cos, ease, hypot, max, min, record, rnd, shy, sin, steer } from './move.js';
 
 const LENS = [2.3, 2.15, 2.05, 1.8], FORM = [[0, 0, 0], [1.5, 0.35, 1.3], [1.9, -0.45, -1.35], [3.1, 0.15, 0.4]]; // 뒤로, 위로, 옆으로 떨어진 거리
 
@@ -77,11 +77,17 @@ export class Pod {
       if (a.pos.y > 0.15) a.pos.y = 0.15;
       if (a.spinLeft) { const s = Math.sign(a.spinLeft) * min(Math.abs(a.spinLeft), 2.6 * dt); a.spin += s; a.spinLeft = Math.abs(a.spinLeft) < 1e-3 ? 0 : a.spinLeft - s; if (!a.spinLeft) a.spin = 0; }
       a.roll += (clamp(-a.rate * 0.75, -0.95, 0.95) - a.roll) * ease(dt, 3);  // 비행기처럼 안쪽으로 기울며 돈다
-      a.swimmer.rate = 0.75 + 0.28 * a.v;
-      a.swimmer.step(dt, a.effort, clamp(a.rate / 1.25, -1, 1), clamp(a.pitch * 1.5, -1, 1));
-      a.mesh.position.copy(a.pos);
-      a.mesh.rotation.set(a.roll + a.spin, a.yaw, -a.pitch);
+      record(a, a.roll + a.spin);
       a.ball.x = a.pos.x; a.ball.y = a.pos.y; a.ball.z = a.pos.z;
     });
+  }
+  show(n, dt) {
+    for (const a of this.list) {
+      const v = between(a, n);
+      a.swimmer.rate = 0.75 + 0.28 * a.v;
+      a.swimmer.step(dt, a.effort, clamp(a.rate / 1.25, -1, 1), clamp(a.pitch * 1.5, -1, 1));
+      a.mesh.position.copy(a.at);
+      a.mesh.rotation.set(v[5], v[3], -v[4]);
+    }
   }
 }

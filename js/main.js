@@ -28,7 +28,7 @@ async function start() {
     $('trackbar').hidden = view.mode !== 'follow';
   });
   let ratio = Math.min(devicePixelRatio || 1, 2), slow = 0, fast = 0, last = 0, time = 0;
-  const best = ratio;
+  let best = ratio, raised = false; // 한 번 올렸다가 다시 느려지면 더는 올리지 않는다 (화질이 오락가락하지 않게)
   const size = () => {
     const w = innerWidth, h = innerHeight;
     renderer.setPixelRatio(ratio);
@@ -38,7 +38,7 @@ async function start() {
   };
   const step = (dt) => {
     time += dt;
-    life.update(dt, time);
+    life.update(dt);
     view.update(dt);
     life.project(camera, view.height);
     water.render(scene, camera, time, view);
@@ -59,11 +59,11 @@ async function start() {
     const ms = Math.min(now - last, 100);
     last = now;
     if (document.hidden) return;
-    step(Math.max(0.001, ms / 1000));
     // 느리면 해상도를 낮추고, 여유가 있으면 되돌린다
     if (ms > 24 && ms < 100) { slow++; fast = 0; } else if (ms < 18) { fast++; slow = Math.max(0, slow - 0.5); }
-    if (slow > 40 && ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); slow = 0; size(); }
-    if (fast > 900 && ratio < best) { ratio = Math.min(best, ratio * 1.1); fast = 0; size(); }
+    if (slow > 40 && ratio > 0.75) { if (raised) best = ratio * 0.85; ratio = Math.max(0.75, ratio * 0.85); slow = 0; size(); }
+    if (fast > 900 && ratio < best * 0.99) { raised = true; ratio = Math.min(best, ratio * 1.1); fast = 0; size(); }
+    step(Math.max(0.001, ms / 1000)); // 크기를 바꾸면 화면이 지워지므로 그리기는 맨 마지막에 한다
   };
   requestAnimationFrame((t) => { last = t; loop(t); });
 }

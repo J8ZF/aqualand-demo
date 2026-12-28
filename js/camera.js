@@ -1,11 +1,11 @@
 // Frontline의 카메라 3개(회전, 프리캠, 관전)와 조작을 그대로 옮긴 것. 상수와 감쇠, 입력 방식이 같다.
-// 다른 점: 유닛 대신 생물을 따라가고, 물 밖으로 나가지 않게 수면에서 멈춘다.
+// 다른 점: 유닛 대신 생물을 따라가고, 프리캠은 물 위로 날아오르지 않는다. 각도는 사용자가 돌릴 때만 바뀐다.
 import * as THREE from 'three';
 
 const clamp = (i, t, e) => (i < t ? t : i > e ? e : i), lerp = (i, t, e) => i + (t - i) * e, TAU = Math.PI * 2;
 const wrap = (i) => ((i = (i + Math.PI) % TAU), (i < 0 ? i + TAU : i) - Math.PI);
 const ROOF = -0.45, FLOOR = -60, SIDE = 60, MOST = 60, V = () => new THREE.Vector3();
-const dirv = V(), fwd = V();
+const dirv = V(), fwd = V(), lag = V();
 
 // 점들이 화면에 꼭 맞는 거리와 중심
 function fit(p, az, el, n, r) {
@@ -48,7 +48,7 @@ export class View {
     this.el = clamp(this.el, -0.2, 0.9);
     const n = Math.tan((this.camera.fov * Math.PI) / 360);
     this.range = clamp((t.extent * 0.884) / (n * Math.min(1.22, this.camera.aspect + 0.23)), 0.14, 21); // 9cm 물고기부터 14m 고래까지. 더 멀면 물에 가려진다
-    this.goal.copy(t.pos);
+    this.goal.copy(t.at);
     if (now) { this.target.copy(this.goal); this.distance = this.range; this.ang = this.az; this.pitch = this.el; }
     this.onchange();
   }
@@ -99,21 +99,26 @@ export class View {
   }
   zoom(t) {
     this.user = true;
-    if (this.mode === 'free') { this.camera.getWorldDirection(fwd); this.position.addScaledVector(fwd, (1 - t) * this.freeSpeed * 1.06); this.inside(this.position); return; }
+    if (this.mode === 'free') { const top = Math.max(ROOF, this.position.y); this.camera.getWorldDirection(fwd); this.position.addScaledVector(fwd, (1 - t) * this.freeSpeed * 1.06); this.inside(this.position, top); return; }
     this.range = clamp(this.range * t, this.mode === 'follow' ? Math.max(0.05, this.interest.extent * 0.03) : 0.12, MOST);
   }
   // 프리캠 속도: 가까운 물체와의 거리에 비례
   pace() {
     let e = 1 / 0, big = 0;
-    for (const r of this.life.all) { const d = Math.max(0, r.pos.distanceTo(this.position) - r.extent * 0.45); if (d < e) { e = d; big = r.extent; } }
+    for (const r of this.life.all) { const d = Math.max(0, r.at.distanceTo(this.position) - r.extent * 0.45); if (d < e) { e = d; big = r.extent; } }
     this.nearest = e + big * 0.45;
     return clamp(e * 0.55 + big * 0.32, 0.12, 9);
   }
-  inside(t) { t.x = clamp(t.x, -SIDE, SIDE); t.y = clamp(t.y, FLOOR, ROOF); t.z = clamp(t.z, -SIDE, SIDE); }
+  inside(t, top = 1 / 0) { t.x = clamp(t.x, -SIDE, SIDE); t.y = clamp(t.y, FLOOR, top); t.z = clamp(t.z, -SIDE, SIDE); }
 
   update(t) {
     const s = this.camera, o = 1 - Math.exp(-t * 12.5);
-    if (this.mode === 'follow') this.goal.copy(this.interest.pos);
+    if (this.mode === 'follow') { // 27의 빠르기로 따라간다. 프레임 길이가 달라져도 뒤처지는 거리가 같도록, 대상이 움직인 만큼을 식에 넣어 푼다
+      lag.copy(this.interest.at).sub(this.goal).divideScalar(27 * t);
+      this.target.sub(this.goal).add(lag).multiplyScalar(Math.exp(-t * 27));
+      this.goal.copy(this.interest.at);
+      this.target.add(this.goal).sub(lag);
+    }
     const l = (m, A) => Number(this.keys.has(m)) - Number(this.keys.has(A)), q = l('ArrowRight', 'ArrowLeft');
     let f = l('KeyD', 'KeyA'), c = l('KeyW', 'KeyS') + l('ArrowUp', 'ArrowDown');
     if (q && this.mode !== 'follow') this.turn((q * Math.min(0.1, t) * Math.PI * 2) / 3, 0);
@@ -122,26 +127,22 @@ export class View {
       this.freeSpeed = Math.min(m, lerp(this.freeSpeed, m, 1 - Math.exp(-t * 5)));
       const A = 0.36 + 0.64 * Math.min(1, Math.hypot(this.stick.x, this.stick.z));
       f += this.stick.x * A; c -= this.stick.z * A;
-      const v = l('KeyE', 'KeyQ') + this.stick.y, x = this.freeSpeed * t * (this.keys.has('ShiftLeft') ? 3 : 1), y = Math.cos(this.az), b = Math.sin(this.az), P = Math.cos(this.el) * c;
+      const v = l('KeyE', 'KeyQ') + this.stick.y, x = this.freeSpeed * t * (this.keys.has('ShiftLeft') ? 3 : 1), y = Math.cos(this.az), b = Math.sin(this.az), P = Math.cos(this.el) * c, top = Math.max(ROOF, this.position.y);
       this.position.x += (f * y - b * P) * x; this.position.z += (-f * b - y * P) * x; this.position.y += (v - c * Math.sin(this.el)) * x;
-      this.inside(this.position);
+      this.inside(this.position, top);
     } else if (f || c) this.pan(-f * t * this.height * 0.623, c * t * this.height * 0.623);
     this.distance = lerp(this.distance, this.range, o);
     this.ang += wrap(this.az - this.ang) * o;
     this.pitch = lerp(this.pitch, this.el, o);
-    this.target.lerp(this.goal, this.mode === 'follow' ? 1 - Math.exp(-t * 27) : o);
+    if (this.mode !== 'follow') this.target.lerp(this.goal, o);
     if (Math.abs(this.range - this.distance) < 5e-5) this.distance = this.range;
-    if (this.mode !== 'free') { // 수면에 닿으면 더 올라가지 않는다
-      const top = Math.asin(clamp((ROOF - this.target.y) / this.distance, -1, 1));
-      if (this.pitch > top) { this.pitch = top; this.el = Math.min(this.el, top); }
-    }
     const h = Math.cos(this.pitch);
     dirv.set(Math.sin(this.ang) * h, Math.sin(this.pitch), Math.cos(this.ang) * h);
     if (this.mode === 'free') { s.position.copy(this.position); this.target.copy(this.position).addScaledVector(dirv, -this.distance); }
     else s.position.copy(this.target).addScaledVector(dirv, this.distance);
     s.up.set(0, 1, 0);
     s.lookAt(this.target);
-    if (this.mode === 'orbit') { let e = 1 / 0; for (const r of this.life.all) e = Math.min(e, r.pos.distanceToSquared(s.position)); this.nearest = Math.sqrt(e); }
+    if (this.mode === 'orbit') { let e = 1 / 0; for (const r of this.life.all) e = Math.min(e, r.at.distanceToSquared(s.position)); this.nearest = Math.sqrt(e); }
     const sharp = this.mode === 'follow' ? this.distance : clamp(this.nearest, this.mode === 'orbit' ? Math.min(this.distance, 14) : 0.15, 14); // 초점 거리
     this.clear = this.mode === 'follow' ? Math.max(0, this.distance - this.interest.extent * 0.66) * 0.5 : 0;
     this.focus = lerp(this.focus, sharp, 1 - Math.exp(-t * 5));

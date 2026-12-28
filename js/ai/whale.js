@@ -1,7 +1,7 @@
 // 혹등고래 (몸길이 14m). 바깥을 크게 돌면서 순항 -> 떠오르기 -> 숨쉬기 -> 잠수를 되풀이한다.
 // 꼬리를 몇 번 천천히 치고 한참 미끄러지며, 몸이 무거워 방향을 아주 천천히 바꾼다.
 import { rigged, skinMaterial, Swimmer } from '../creature.js';
-import { V, abs, advance, ahead, body, clamp, cos, ease, hypot, max, rnd, sin, steer } from './move.js';
+import { V, abs, advance, ahead, between, body, clamp, cos, ease, hypot, max, record, rnd, sin, steer } from './move.js';
 
 const LEN = 14, RING = 19.5, SPEED = 1.9;
 
@@ -46,10 +46,14 @@ export class Whale {
     advance(a, dt);
     this.side += (this.sideWant - this.side) * ease(dt, 0.35);           // 가끔 옆으로 누워 배를 보인다
     a.roll = -a.rate * 1.5 + this.side;
-    this.swimmer.step(dt, this.effort * 0.9, clamp(a.rate / 0.17, -1, 1), clamp(a.pitch * 1.8, -1, 1));
-    this.mesh.position.copy(a.pos);
-    this.mesh.rotation.set(a.roll, a.yaw, -a.pitch);
+    record(a, a.roll);
     const p = V();
     for (const b of this.balls) { ahead(a, -b.k, p); b.x = p.x; b.y = p.y; b.z = p.z; }
+  }
+  show(n, dt) {
+    const a = this.a, v = between(a, n);
+    this.swimmer.step(dt, this.effort * 0.9, clamp(a.rate / 0.17, -1, 1), clamp(a.pitch * 1.8, -1, 1));
+    this.mesh.position.copy(a.at);
+    this.mesh.rotation.set(v[5], v[3], -v[4]);
   }
 }

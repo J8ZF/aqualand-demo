@@ -6,13 +6,20 @@ export const SUN = new THREE.Vector3(-0.36, 0.84, 0.40).normalize(); // 물속�
 // EXT: 시선이 1m 갈 때마다 흐려지는 비율, DOWN: 1m 깊어질 때마다 어두워지는 비율. 붉은빛이 가장 먼저 사라진다
 export const OCEAN = `
 uniform vec3 uSun, uEye; uniform float uTime, uTile;
-const vec3 EXT = vec3(0.088, 0.032, 0.025);
-const vec3 DOWN = vec3(0.150, 0.066, 0.044);
-const vec3 SKYLIGHT = vec3(0.0009, 0.0046, 0.0083), SUNLIGHT = vec3(0.0027, 0.0086, 0.0122);
-float hg(float c, float g){ return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+#define EYE vec3(uEye.x, min(uEye.y, -0.45), uEye.z) // 카메라가 수면보다 높아도 물은 수면 바로 아래에서 본 것처럼 그린다
+// 색은 실제 수중 사진(정어리 떼, 혹등고래)에서 잰 청록빛 남색에 맞췄다
+const vec3 EXT = vec3(0.098, 0.038, 0.030);
+const vec3 DOWN = vec3(0.165, 0.062, 0.050);
+const vec3 SKYLIGHT = vec3(0.0011, 0.0034, 0.0064), SUNLIGHT = vec3(0.0058, 0.0086, 0.0098);
+// 값이 깨졌는지(NaN, 무한대). 하나라도 새면 번짐 효과를 타고 검은 네모로 커진다
+// 휴대폰 그래픽칩은 isnan을 건너뛰기도 해서 숫자의 비트를 직접 본다
+bool odd(float v){ return (floatBitsToUint(v) & 0x7f800000u) == 0x7f800000u; }
+bool broken(vec3 c){ return odd(c.r) || odd(c.g) || odd(c.b) || !(c.r + c.g + c.b < 1000.0); }
+vec3 unit(vec3 v, vec3 other){ float d = dot(v, v); return d > 1e-8 ? v * inversesqrt(d) : other; }
+float hg(float c, float g){ return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5); }
 float phase(float c){ return 0.42 + 0.30 * hg(c, 0.55) + 0.050 * hg(c, 0.86); }
 // 눈에서 dy 방향으로 len 만큼 가는 동안 물이 눈으로 보내는 빛
 vec3 glow(vec3 light, float depth, float dy, float len){
-  vec3 k = EXT - DOWN * dy;
+  vec3 k = EXT - DOWN * dy; k += (1.0 - step(1e-4, abs(k))) * 2e-4; // 0으로 나누지 않게
   return light * exp(-DOWN * depth) * (1.0 - exp(-k * len)) / k;
 }`;

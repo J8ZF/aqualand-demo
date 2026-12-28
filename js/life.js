@@ -7,6 +7,8 @@ import { V } from './ai/move.js';
 
 export const MODELS = ['Humpback', 'WhiteSidedDolphin', 'Sardine', 'YellowTang', 'BlueTang', 'Clownfish'];
 
+const STEP = 1 / 30; // 움직임을 계산하는 박자
+
 export class Life {
   constructor(models, scene, uniforms, sardines) {
     this.whale = new Whale(models, scene, uniforms);
@@ -15,6 +17,7 @@ export class Life {
     this.clowns = new Clowns(models, scene, uniforms);
     this.yellows = new YellowTangs(models, scene, uniforms);
     this.blues = new BlueTangs(models, scene, uniforms);
+    this.time = -3; this.rest = 0;
     this.kinds = [this.whale, this.pod, this.shoal, this.clowns, this.yellows, this.blues];
     this.danger = [...this.whale.balls, ...this.pod.list.map((a) => a.ball)]; // 작은 물고기가 피하는 것
     const some = [this.whale.a, ...this.pod.list, ...this.blues.list, ...this.yellows.list, ...this.clowns.list];
@@ -29,19 +32,20 @@ export class Life {
     this.blues.put(at(3.9 * k, 0.36, 0.02), 0.6);
     camera.getWorldDirection(f);
     const w = Math.atan2(f.z, f.x), far = V().copy(camera.position).setY(0).length() + 19.5;
-    this.whale.put(w + 0.42 * Math.min(1, camera.aspect * 0.7), Math.min(-5, Math.max(-14, camera.position.y + far * Math.tan(Math.asin(f.y) - 0.10))));
-    for (let i = 0; i < 90; i++) this.update(1 / 30, i / 30 - 3);
+    this.whale.put(w + 0.42 * Math.min(1, 0.35 + camera.aspect * 0.5), Math.min(-5, Math.max(-14, camera.position.y + far * Math.tan(Math.asin(f.y) - 0.10))));
+    for (let i = 0; i < 90; i++) this.update(STEP);
   }
-  update(dt, time) {
-    const n = Math.ceil(dt / 0.034);
-    for (let i = 1; i <= n; i++) for (const k of this.kinds) k.step(dt / n, time - dt + (dt * i) / n, this);
+  update(dt) {
+    this.rest += dt;
+    while (this.rest >= STEP) { this.rest -= STEP; this.time += STEP; for (const k of this.kinds) k.step(STEP, this.time, this); }
+    for (const k of this.kinds) k.show(this.rest / STEP, dt);
   }
   // 화면 어디에 얼마만 하게 보이는지 (탭해서 고르기, 관전 대상 찾기)
   project(camera, height) {
     const f = height / Math.tan((camera.fov * Math.PI) / 360) / 2;
     for (const a of this.all) {
-      a.screen.copy(a.pos).project(camera);
-      a.pixels = (a.extent * f) / Math.max(0.01, a.pos.distanceTo(camera.position));
+      a.screen.copy(a.at).project(camera);
+      a.pixels = (a.extent * f) / Math.max(0.01, a.at.distanceTo(camera.position));
     }
   }
 }

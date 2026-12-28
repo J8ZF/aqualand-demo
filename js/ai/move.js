@@ -5,7 +5,25 @@ export const { sin, cos, atan2, hypot, min, max, abs, PI, exp, sqrt } = Math;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), rnd = (a, b) => a + Math.random() * (b - a), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export const wrap = (a) => a - 2 * PI * Math.floor((a + PI) / (2 * PI)), mix = (a, b, k) => a + (b - a) * k, ease = (dt, k) => 1 - exp(-dt * k);
 
-export const body = (len, x, y, z, yaw = rnd(-PI, PI)) => ({ pos: V(x, y, z), yaw, pitch: 0, roll: 0, rate: 0, v: 0, len, extent: len, screen: V(0, 0, 2), pixels: 0 });
+export const body = (len, x, y, z, yaw = rnd(-PI, PI)) => ({ pos: V(x, y, z), yaw, pitch: 0, roll: 0, rate: 0, v: 0, len, extent: len, screen: V(0, 0, 2), pixels: 0, at: V(), past: [0, 1, 2].map(() => new Float64Array(10)) });
+
+// Frontline처럼 움직임은 일정한 박자로 계산하고, 화면에는 그 사이를 이어서 보여 준다. 프레임이 들쭉날쭉해도 떨리지 않는다.
+// at: 화면에 그려지는 자리. 카메라는 pos가 아니라 at을 따라간다
+export function record(a, roll, phase = 0, amp = 0, bend = 0, fin = 0) {
+  const p = a.past, o = p[0]; p[0] = p[1]; p[1] = p[2]; p[2] = o;
+  o[0] = a.pos.x; o[1] = a.pos.y; o[2] = a.pos.z; o[3] = a.yaw; o[4] = a.pitch; o[5] = roll; o[6] = phase; o[7] = amp; o[8] = bend; o[9] = fin;
+}
+const round = (v) => v - 2 * PI * Math.floor(v / (2 * PI)), now = new Float64Array(10);
+export function between(a, n) {
+  const [p, q, r] = a.past, u = (1 - n) * (1 - n) * 0.5, w = n * n * 0.5;
+  for (let i = 0; i < 10; i++) {
+    let b = p[i] - q[i], c = r[i] - q[i];
+    if (i === 3 || i === 5) { b = wrap(b); c = wrap(c); } else if (i === 6) { b = -round(-b); c = round(c); } // 각도는 가까운 쪽으로, 박자는 앞으로만
+    now[i] = q[i] + b * u + c * w;
+  }
+  a.at.set(now[0], now[1], now[2]);
+  return now;
+}
 
 // 방향 (dx, dy, dz)로 몸을 튼다. rate: 초당 도는 한계, tilt: 위아래 한계, resp: 반응 빠르기
 export function steer(a, dx, dy, dz, rate, tilt, resp, dt) {
@@ -46,10 +64,14 @@ export function flock(geometry, material, n, scene) {
   const mesh = new THREE.Mesh(g, material);
   mesh.frustumCulled = false;
   scene.add(mesh);
-  return { pos: pos.array, rot: rot.array, swim: swim.array, flush: () => { pos.needsUpdate = rot.needsUpdate = swim.needsUpdate = true; },
-    put(i, a, phase, amp, bend, fin) {
-      this.pos.set([a.pos.x, a.pos.y, a.pos.z, a.len], i * 4);
-      this.rot.set([a.yaw, a.pitch, a.roll], i * 3);
-      this.swim.set([phase, amp, bend, fin], i * 4);
+  return { pos: pos.array, rot: rot.array, swim: swim.array, show(list, n) {
+      const P = this.pos, R = this.rot, S = this.swim;
+      list.forEach((a, i) => {
+        const v = between(a, n), j = i * 4, k = i * 3;
+        P[j] = v[0]; P[j + 1] = v[1]; P[j + 2] = v[2]; P[j + 3] = a.len;
+        R[k] = v[3]; R[k + 1] = v[4]; R[k + 2] = v[5];
+        S[j] = v[6] % (2 * PI); S[j + 1] = v[7]; S[j + 2] = v[8]; S[j + 3] = v[9];
+      });
+      pos.needsUpdate = rot.needsUpdate = swim.needsUpdate = true;
     } };
 }

@@ -3,7 +3,7 @@
 //  옐로탱 (15~18cm): 몸은 거의 안 흔들고 가슴지느러미로 저어 느리게 돈다. 가끔 서로 쫓는다.
 //  블루탱 (18~26cm): 물 가운데 떠서 휙 튀어 나가 먹이를 쪼고 멈추기를 되풀이한다.
 import { skinMaterial } from '../creature.js';
-import { PI, V, abs, advance, body, clamp, cos, ease, flock, hypot, max, min, rnd, shy, sin, steer } from './move.js';
+import { PI, V, abs, advance, body, clamp, cos, ease, flock, hypot, max, min, record, rnd, shy, sin, steer } from './move.js';
 
 class Group {
   constructor(model, look, lens, scene, uniforms) {
@@ -27,7 +27,8 @@ class Group {
     a.pos.x += dx * dt * 0.12; a.pos.y += dy * dt * 0.22; a.pos.z += dz * dt * 0.12;
     for (const b of this.list) if (b !== a) { const e = a.pos.distanceTo(b.pos) + 1e-3, r = (a.len + b.len) * 0.62; if (e < r) a.pos.addScaledVector(V().copy(a.pos).sub(b.pos), ((r - e) / e) * min(1, dt * 3)); }
   }
-  scare(a, world, reach) { a.away.set(0, 0, 0); const k = shy(a.pos, world.danger, reach, a.away); a.fear = max(a.fear - 0.01, k); return k; }
+  scare(a, world, reach) { a.away.set(0, 0, 0); const k = shy(a.pos, world.danger, reach, a.away); a.fear = max(a.fear - 0.02, k); return k; }
+  show(n) { this.draw.show(this.list, n); }
 }
 
 export class Clowns extends Group {
@@ -50,9 +51,8 @@ export class Clowns extends Group {
       a.row += dt * 6.283 * 4.2;
       a.yaw += sin(a.phase * 0.5) * 0.22 * dt;
       a.roll = sin(t * 1.7 + i) * 0.10 - a.rate * 0.06;
-      this.draw.put(i, a, a.phase, 0.8 + min(0.7, a.v * 3), clamp(a.rate * 0.25, -1, 1), sin(a.row) * 0.75);
+      record(a, a.roll, a.phase, 0.8 + min(0.7, a.v * 3), clamp(a.rate * 0.25, -1, 1), sin(a.row) * 0.75);
     });
-    this.draw.flush();
   }
 }
 
@@ -81,9 +81,8 @@ export class YellowTangs extends Group {
       a.phase += dt * 6.283 * (0.9 + a.v * 5);
       a.row += dt * 6.283 * (1.3 + a.v * 2.5);
       a.roll = -a.rate * 0.12 + 0.05 * sin(t * 0.9 + i);
-      this.draw.put(i, a, a.phase, 0.18 + fast * 1.1, clamp(a.rate * 0.4, -1, 1), fast * 0.9 + (1 - fast) * sin(a.row));
+      record(a, a.roll, a.phase, 0.18 + fast * 1.1, clamp(a.rate * 0.4, -1, 1), fast * 0.9 + (1 - fast) * sin(a.row));
     });
-    this.draw.flush();
   }
 }
 
@@ -108,8 +107,7 @@ export class BlueTangs extends Group {
       a.phase += dt * 6.283 * (1.0 + a.v * 6);
       a.row += dt * 6.283 * 2.6;
       a.roll = -a.rate * 0.08 + (1 - a.kick) * 0.14 * sin(t * 0.8 + i * 1.7);
-      this.draw.put(i, a, a.phase, 0.15 + a.kick * 1.15, clamp(a.rate * 0.3, -1, 1), a.kick * 0.9 + (1 - a.kick) * sin(a.row) * 0.9);
+      record(a, a.roll, a.phase, 0.15 + a.kick * 1.15, clamp(a.rate * 0.3, -1, 1), a.kick * 0.9 + (1 - a.kick) * sin(a.row) * 0.9);
     });
-    this.draw.flush();
   }
 }

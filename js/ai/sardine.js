@@ -1,7 +1,7 @@
 // 정어리 떼 (20cm). 한 마리씩 옆 물고기를 보고 붙고, 나란히 서고, 너무 가까우면 벌어진다.
 // 떼 전체는 소용돌이치듯 돌고, 돌고래나 고래가 오면 갈라졌다가 다시 뭉친다.
 import { skinMaterial } from '../creature.js';
-import { V, abs, body, clamp, cos, ease, flock, hypot, max, min, rnd, sin, sqrt, wrap, atan2, PI } from './move.js';
+import { V, abs, body, clamp, cos, ease, flock, hypot, max, min, record, rnd, sin, sqrt, wrap, atan2, PI } from './move.js';
 
 const CELL = 0.42, SIZE = 4096, WIDE = 2.7, TALL = 1.75, CRUISE = 0.62;
 const key = (x, y, z) => ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & (SIZE - 1);
@@ -49,7 +49,7 @@ export class Shoal {
       if (seen) { const k = 1 / seen; sx[i] = ax * 14 + (mx * k - vx[i]) * 2.2 + gx * k * 1.1; sy[i] = ay * 14 + (my * k - vy[i]) * 2.2 + gy * k * 1.1; sz[i] = az * 14 + (mz * k - vz[i]) * 2.2 + gz * k * 1.1; } else sx[i] = sy[i] = sz[i] = 0;
       if (scare * 0.86 > fear[i]) fear[i] = scare * 0.86; // 놀람은 옆으로 번진다
     }
-    const danger = world.danger, D = this.draw;
+    const danger = world.danger;
     for (let i = 0; i < n; i++) {
       const a = list[i], p = a.pos, x = p.x - home.x, y = p.y - home.y, z = p.z - home.z, r = hypot(x, z) + 0.05, q = sqrt((r * r) / (WIDE * WIDE) + (y * y) / (TALL * TALL));
       let ax = sx[i], ay = sy[i], az = sz[i];
@@ -75,9 +75,9 @@ export class Shoal {
       a.rate += (rate - a.rate) * ease(dt, 6);
       a.pitch += (atan2(vy[i], hypot(vx[i], vz[i])) - a.pitch) * e;
       a.roll = clamp(-a.rate * 0.16, -0.7, 0.7) + 0.16 * sin(w * 1.7);
-      this.phase[i] = (this.phase[i] + dt * 6.283 * (1.6 + (v * k) / (0.62 * a.len))) % 6.2832;
-      D.put(i, a, this.phase[i], clamp(0.5 + v * 0.45, 0.5, 1.25), clamp(a.rate * 0.35, -1, 1), 0);
+      this.phase[i] = (this.phase[i] + dt * 6.283 * min(9, 1.6 + (v * k) / (0.62 * a.len))) % 6.2832;
+      record(a, a.roll, this.phase[i], clamp(0.5 + v * 0.45, 0.5, 1.25), clamp(a.rate * 0.35, -1, 1), 0);
     }
-    D.flush();
   }
+  show(n) { this.draw.show(this.list, n); }
 }

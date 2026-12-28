@@ -43,20 +43,20 @@ const FRAG = OCEAN + `
 varying vec3 vCol, vN, vW; varying float vUp, vThin; varying vec4 vBody; uniform sampler2D tLight; uniform float uSilver, uClear;
 // 색은 하나, 빛의 밝기에 따라 보라 -> 파랑 -> 청록이 얹힌다
 vec3 wheel(float l){
-  vec3 c = mix(vec3(0.105, 0.075, 0.260), vec3(0.115, 0.205, 0.500), smoothstep(0.02, 0.34, l));
-  c = mix(c, vec3(0.250, 0.580, 0.800), smoothstep(0.28, 0.60, l));
-  return mix(c, vec3(0.820, 1.300, 1.240), smoothstep(0.56, 0.96, l));
+  vec3 c = mix(vec3(0.075, 0.066, 0.165), vec3(0.090, 0.190, 0.340), smoothstep(0.02, 0.34, l));
+  c = mix(c, vec3(0.270, 0.550, 0.660), smoothstep(0.28, 0.60, l));
+  return mix(c, vec3(1.020, 1.330, 1.220), smoothstep(0.56, 0.96, l));
 }
 // 그 방향의 물이 몸에 비치는 빛. 위쪽은 하늘이 보이는 밝은 창이다
 vec3 around(vec3 d, float depth){
   vec3 c = glow(SKYLIGHT + SUNLIGHT * phase(dot(d, uSun)), depth, min(d.y, 0.55), 70.0);
-  return c + vec3(0.62, 0.92, 1.0) * exp(-(EXT * 0.6 + DOWN * 0.4) * depth) * (smoothstep(0.60, 0.86, d.y) * 0.8 + pow(max(dot(d, uSun), 0.0), 40.0) * 2.6);
+  return c + vec3(0.80, 0.98, 0.96) * exp(-(EXT * 0.6 + DOWN * 0.4) * depth) * (smoothstep(0.60, 0.86, d.y) * 0.8 + pow(max(dot(d, uSun), 0.0), 40.0) * 2.6);
 }
 void main(){
-  vec3 N = normalize(vN), V = normalize(uEye - vW); if (!gl_FrontFacing) N = -N;
+  vec3 V = unit(uEye - vW, vec3(0.0, 1.0, 0.0)), N = unit(vN, V); if (!gl_FrontFacing) N = -N;
   float near = distance(uEye, vW) / max(uClear, 1e-3);                     // 따라가는 대상 앞을 가리는 것은 비켜 준다
   if (near < 1.0) { vec2 g = mod(floor(gl_FragCoord.xy), 4.0); if ((near - 0.55) / 0.45 < (mod(g.x * 5.0 + g.y * 10.0 + floor(g.x * 0.5) * 3.0 + floor(g.y * 0.5) * 7.0, 16.0) + 0.5) / 16.0) discard; }
-  float depth = max(-vW.y, 0.0), nv = max(dot(N, V), 0.0), sun = smoothstep(-0.20, 0.95, dot(N, uSun));
+  float depth = max(-vW.y, 0.0), nv = clamp(dot(N, V), 0.0, 1.0), sun = smoothstep(-0.20, 0.95, dot(N, uSun));
   vec2 q = vW.xz - uSun.xz / uSun.y * vW.y, q0 = vBody.xz - uSun.xz / uSun.y * vBody.y;
   float far = smoothstep(14.0, 50.0, distance(uEye, vW) / vBody.w);        // 몸길이에 비해 아주 멀면 잔무늬를 지워 자글거리지 않게 한다
   float shaft = min(textureLod(tLight, q0 / uTile, 1.0).r, 2.2);           // 지금 빛줄기 안에 있는지 (몸 전체가 함께 천천히 밝아진다)
@@ -77,7 +77,8 @@ void main(){
   c += uSilver * vec3(0.70, 1.0, 1.0) * pow(max(dot(R, uSun), 0.0), 5.0) * 0.45 * (1.0 - 0.75 * far); // 은빛 몸이 해를 받아 번쩍인다
   c += env * (0.025 + 0.34 * pow(1.0 - nv, 4.0) * (1.0 - 0.8 * vThin));                          // 젖은 표면의 반사
   c = mix(c, around(-V, depth) * 0.9, 0.55 * pow(1.0 - nv, 2.6) * (1.0 - 0.8 * vThin));          // 가장자리는 뒤쪽 물에 녹아든다
-  gl_FragColor = vec4(c, 1.0);
+  if (broken(c)) c = vCol * 0.2;
+  gl_FragColor = vec4(min(c, vec3(6.0)), 1.0);
 }`;
 
 // shape: half(몸 높이의 절반), silver(은빛), gait(작은 물고기의 헤엄 모양)
